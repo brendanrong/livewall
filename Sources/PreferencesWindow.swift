@@ -266,61 +266,62 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             item.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
 
-        let supportBtn = sidebarBigButton(title: "Buy me a coffee",
-                                          symbol: "heart.fill",
-                                          tint: .systemRed,
-                                          action: #selector(supportClicked))
-        let feedbackBtn = sidebarBigButton(title: "Send feedback",
-                                           symbol: "envelope",
-                                           tint: nil,
-                                           action: #selector(feedbackClicked))
-        let quitBtn = sidebarBigButton(title: "Quit LiveWall",
-                                       symbol: "power",
-                                       tint: nil,
-                                       action: #selector(quitClicked))
+        // Footer: one quiet row. Support keeps its words; feedback and
+        // quit are icons with tooltips. (All three used to be full-width
+        // buttons stacked here; support and feedback also live in About.)
+        let supportBtn = SidebarFooterButton(title: "Buy me a coffee",
+                                             symbol: "heart.fill",
+                                             tint: .systemRed,
+                                             target: self,
+                                             action: #selector(supportClicked))
+        let feedbackBtn = SidebarFooterButton(title: nil,
+                                              symbol: "envelope",
+                                              tint: nil,
+                                              target: self,
+                                              action: #selector(feedbackClicked))
+        feedbackBtn.toolTip = "Send feedback"
+        feedbackBtn.setAccessibilityLabel("Send feedback")
+        let quitBtn = SidebarFooterButton(title: nil,
+                                          symbol: "power",
+                                          tint: nil,
+                                          target: self,
+                                          action: #selector(quitClicked))
+        quitBtn.toolTip = "Quit LiveWall"
+        quitBtn.setAccessibilityLabel("Quit LiveWall")
+
+        let footerSpacer = NSView()
+        footerSpacer.translatesAutoresizingMaskIntoConstraints = false
+        footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let footer = NSStackView(views: [supportBtn, footerSpacer, feedbackBtn, quitBtn])
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.spacing = 2
+        footer.translatesAutoresizingMaskIntoConstraints = false
+
+        let footerRule = NSBox()
+        footerRule.boxType = .separator
+        footerRule.translatesAutoresizingMaskIntoConstraints = false
 
         sidebar.addSubview(stack)
-        sidebar.addSubview(supportBtn)
-        sidebar.addSubview(feedbackBtn)
-        sidebar.addSubview(quitBtn)
+        sidebar.addSubview(footerRule)
+        sidebar.addSubview(footer)
 
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 24),
             stack.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
 
-            supportBtn.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
-            supportBtn.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
-            supportBtn.bottomAnchor.constraint(equalTo: feedbackBtn.topAnchor, constant: -8),
+            footerRule.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
+            footerRule.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
+            footerRule.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -10),
 
-            feedbackBtn.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
-            feedbackBtn.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
-            feedbackBtn.bottomAnchor.constraint(equalTo: quitBtn.topAnchor, constant: -8),
-
-            quitBtn.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 12),
-            quitBtn.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -12),
-            quitBtn.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -16),
+            footer.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 10),
+            footer.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10),
+            footer.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -12),
         ])
 
         return sidebar
-    }
-
-    private func sidebarBigButton(title: String, symbol: String, tint: NSColor?, action: Selector) -> NSButton {
-        let btn = NSButton(title: "  \(title)", target: self, action: action)
-        if var img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
-            // Apply colour to just the symbol via SymbolConfiguration so the
-            // button title stays default-coloured. (`contentTintColor` would
-            // tint the whole button, text included.)
-            if let t = tint {
-                let cfg = NSImage.SymbolConfiguration(paletteColors: [t])
-                img = img.withSymbolConfiguration(cfg) ?? img
-            }
-            btn.image = img
-            btn.imagePosition = .imageLeft
-        }
-        btn.bezelStyle = .rounded
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        return btn
     }
 
     private func showSection(_ section: PrefsSection) {
