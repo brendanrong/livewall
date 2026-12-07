@@ -122,6 +122,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             self, selector: #selector(externalEnableStateChange),
             name: WallpaperController.enabledStateChangedNotification, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(wallpaperDidChange),
+            name: WallpaperController.wallpaperChangedNotification, object: nil
+        )
     }
 
     deinit { NotificationCenter.default.removeObserver(self) }
@@ -129,6 +133,13 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     @objc private func externalEnableStateChange() {
         // Switch, hotkey or status-menu toggle fired. The strip refreshes
         // itself; the tile badges ("Now playing" / "Selected") need a nudge.
+        refreshActiveWallpaper()
+    }
+
+    @objc private func wallpaperDidChange() {
+        // Folder rotation moved on, or the source changed from the menu
+        // bar while Settings is open. Keep the strip and badges honest.
+        nowPlayingStrip.reload()
         refreshActiveWallpaper()
     }
 
