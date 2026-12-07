@@ -47,6 +47,74 @@ enum PrefsSection: Int, CaseIterable {
     }
 }
 
+/// Small borderless button for the sidebar footer row. Shows a soft
+/// highlight under the pointer so it still reads as clickable. Pass
+/// `title: nil` for an icon-only button.
+final class SidebarFooterButton: NSButton {
+    private var isHovering = false { didSet { updateHighlight() } }
+
+    init(title: String?, symbol: String, tint: NSColor?, target: AnyObject?, action: Selector) {
+        super.init(frame: .zero)
+        self.title = title ?? ""
+        self.target = target
+        self.action = action
+        isBordered = false
+        wantsLayer = true
+        layer?.cornerRadius = 5
+        font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        if var img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+            // Colour just the symbol via SymbolConfiguration so the title
+            // keeps the default text colour.
+            if let tint = tint {
+                let cfg = NSImage.SymbolConfiguration(paletteColors: [tint])
+                img = img.withSymbolConfiguration(cfg) ?? img
+            } else {
+                contentTintColor = .secondaryLabelColor
+            }
+            image = img
+            imagePosition = title == nil ? .imageOnly : .imageLeading
+            imageHugsTitle = true
+        }
+
+        let width = title == nil ? 24 : ceil(intrinsicContentSize.width) + 10
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: width),
+            heightAnchor.constraint(equalToConstant: 24),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) not implemented") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateHighlight()
+    }
+
+    private func updateHighlight() {
+        // labelColor flips with the appearance, so resolve it against ours.
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = isHovering
+                ? NSColor.labelColor.withAlphaComponent(0.1).cgColor
+                : NSColor.clear.cgColor
+        }
+    }
+}
+
 /// A single row in the settings sidebar: SF Symbol + label, with a
 /// selected/unselected background. Tap-to-activate.
 final class SidebarItemButton: NSView {
