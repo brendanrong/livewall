@@ -2,6 +2,9 @@ import Cocoa
 
 final class WallpaperController {
     static let enabledStateChangedNotification = Notification.Name("LiveWall.enabledStateChanged")
+    /// Posted whenever the wallpaper on screen changes: a new source was
+    /// picked (from Settings or the menu bar) or folder rotation moved on.
+    static let wallpaperChangedNotification = Notification.Name("LiveWall.wallpaperChanged")
 
     private var windows: [WallpaperWindow] = []
     private var rotationTimer: Timer?
@@ -83,6 +86,7 @@ final class WallpaperController {
         rotationTimer?.invalidate()
         rotationTimer = nil
         showCurrent()
+        announceWallpaperChange()
     }
 
     func setVideoFolder(_ url: URL) {
@@ -103,6 +107,7 @@ final class WallpaperController {
         currentIndex = 0
         showCurrent()
         startRotation()
+        announceWallpaperChange()
     }
 
     /// Rotate through everything in ~/Movies/LiveWall/Library (generated,
@@ -126,6 +131,7 @@ final class WallpaperController {
         rotationTimer?.invalidate()
         rotationTimer = nil
         showCurrent()
+        announceWallpaperChange()
     }
 
     func setRotationInterval(_ seconds: TimeInterval) {
@@ -338,6 +344,11 @@ final class WallpaperController {
                 w.showVideo(url: url, muted: shouldMute(window: w), fade: fade)
             }
         }
+        announceWallpaperChange()
+    }
+
+    private func announceWallpaperChange() {
+        NotificationCenter.default.post(name: Self.wallpaperChangedNotification, object: nil)
     }
 
     private func loadFromPreferences() {
