@@ -1074,7 +1074,41 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         pane.setCustomSpacing(8, after: generateStatusLabel)
         pane.setCustomSpacing(20, after: costNoteLabel)
         fillWidth(pane)
-        return pane
+
+        // The prompt box grows with long prompts and attached images, and a
+        // running generation adds a status line and progress bar. Let the
+        // pane scroll when that's taller than the window, so the window
+        // itself never gets pushed bigger.
+        pane.translatesAutoresizingMaskIntoConstraints = false
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(pane)
+
+        let scrollView = NSScrollView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.documentView = document
+
+        // Take the height the pane has left, without asking for more.
+        let fill = scrollView.heightAnchor.constraint(equalToConstant: 2000)
+        fill.priority = .defaultLow
+
+        NSLayoutConstraint.activate([
+            document.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
+            document.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
+            document.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+            document.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
+            pane.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            pane.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            pane.topAnchor.constraint(equalTo: document.topAnchor),
+            pane.bottomAnchor.constraint(equalTo: document.bottomAnchor),
+            fill,
+        ])
+        return scrollView
     }
 
     /// Point the "Latest generation" tile at the newest clip in the
