@@ -71,19 +71,9 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     /// True after the user clicked Allow…; the grant only applies after relaunch.
     private var hingeAwaitingRelaunch = false
 
-    // MARK: Library
-    private var libraryStack: NSStackView!
-    private var libraryStatusLabel: NSTextField!
-    private var libraryRefreshButton: NSButton!
-
-    // Featured tab
-    private var featuredStack: NSStackView!
-    private var featuredStatusLabel: NSTextField!
-    private var featuredRefreshButton: NSButton!
-    /// Map of item.id -> button so we can flip Use → Downloading → Use.
-    private var featuredUseButtons: [String: NSButton] = [:]
-    private var libraryItemActionButtons: [String: NSButton] = [:]
-    private var libraryItemStatusLabels: [String: NSTextField] = [:]
+    // MARK: Library + Featured (tile galleries, each in its own file)
+    private var libraryPane: LibraryPaneView!
+    private var featuredPane: FeaturedPaneView!
 
     // MARK: Generate
     private var generateButton: NSButton!
@@ -230,15 +220,19 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             subtitle: "Fold the desktop as you close the lid",
             content: buildHingePane()
         )
+        libraryPane = LibraryPaneView(controller: controller)
+        libraryPane.onSourceChanged = { [weak self] in self?.loadValues() }
         sectionViews[.library] = buildPaneShell(
             title: "Library",
             subtitle: "Wallpapers in your ~/Movies/LiveWall/Library/ folder",
-            content: buildLibraryPane()
+            content: libraryPane
         )
+        featuredPane = FeaturedPaneView(controller: controller)
+        featuredPane.onSourceChanged = { [weak self] in self?.loadValues() }
         sectionViews[.featured] = buildPaneShell(
             title: "Featured",
             subtitle: "Curated wallpapers, ready to use",
-            content: buildFeaturedPane()
+            content: featuredPane
         )
         sectionViews[.generate] = buildPaneShell(
             title: "Generate",
@@ -917,555 +911,6 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         refreshHingeUI()
     }
 
-    // MARK: Library
-
-    private func buildLibraryPane() -> NSView {
-        // Item count, used inline within the row of action buttons.
-        libraryStatusLabel = NSTextField(labelWithString: "Scanning…")
-        libraryStatusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        libraryStatusLabel.textColor = .secondaryLabelColor
-        libraryStatusLabel.lineBreakMode = .byTruncatingTail
-        libraryStatusLabel.maximumNumberOfLines = 1
-        libraryStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        libraryRefreshButton = NSButton(title: "Refresh",
-                                        target: self,
-                                        action: #selector(libraryRefreshClicked))
-        libraryRefreshButton.bezelStyle = .rounded
-        libraryRefreshButton.controlSize = .small
-
-        let revealButton = NSButton(title: "Show Folder",
-                                     target: self,
-                                     action: #selector(libraryRevealFolderClicked))
-        revealButton.bezelStyle = .rounded
-        revealButton.controlSize = .small
-
-        let topRowSpacer = NSView()
-        topRowSpacer.translatesAutoresizingMaskIntoConstraints = false
-        topRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let rotateButton = NSButton(title: "Rotate Through Library",
-                                    target: self,
-                                    action: #selector(libraryRotateClicked))
-        rotateButton.bezelStyle = .rounded
-        rotateButton.controlSize = .small
-        rotateButton.toolTip = "Use the whole Library as the wallpaper and rotate through it. Interval, shuffle and cross-fade live in Playback."
-
-        let topRow = NSStackView(views: [libraryStatusLabel, topRowSpacer,
-                                          rotateButton, revealButton, libraryRefreshButton])
-        topRow.orientation = .horizontal
-        topRow.alignment = .centerY
-        topRow.spacing = 8
-        topRow.distribution = .fill
-
-        libraryStack = NSStackView()
-        libraryStack.orientation = .vertical
-        libraryStack.alignment = .leading
-        libraryStack.spacing = 10
-        libraryStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let docView = FlippedView()
-        docView.translatesAutoresizingMaskIntoConstraints = false
-        docView.addSubview(libraryStack)
-
-        let scrollView = NSScrollView()
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.borderType = .noBorder
-        scrollView.drawsBackground = false
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.documentView = docView
-
-        NSLayoutConstraint.activate([
-            docView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
-            docView.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
-            docView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
-            // Width matches the clipView so cards stretch full width but
-            // don't introduce a horizontal scroll.
-            docView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
-            libraryStack.leadingAnchor.constraint(equalTo: docView.leadingAnchor),
-            libraryStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor),
-            libraryStack.topAnchor.constraint(equalTo: docView.topAnchor),
-            // Drive docView's height from the stack so the scroll view
-            // knows when to start scrolling.
-            libraryStack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
-            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 360),
-        ])
-
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(libraryManifestDidLoad),
-            name: LibraryService.manifestLoadedNotification, object: nil)
-
-        refreshLibrary()
-
-        let pane = NSStackView(views: [topRow, scrollView])
-        pane.orientation = .vertical
-        pane.alignment = .leading
-        pane.spacing = 14
-        pane.distribution = .fill
-        pane.setHuggingPriority(.defaultLow, for: .horizontal)
-        fillWidth(pane)
-        return pane
-    }
-
-    /// One library row: title + colored category badge + Reveal link + primary Use button.
-    private func buildLibraryRow(_ item: LibraryItem) -> NSView {
-        let title = NSTextField(labelWithString: item.title)
-        title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        title.maximumNumberOfLines = 1
-        title.lineBreakMode = .byTruncatingMiddle
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        // Pill-style category badge with a category-specific tint.
-        let badge = makeCategoryBadge(item.category ?? "Wallpaper")
-
-        let titleRow = NSStackView(views: [title, badge])
-        titleRow.orientation = .horizontal
-        titleRow.alignment = .centerY
-        titleRow.spacing = 8
-        titleRow.translatesAutoresizingMaskIntoConstraints = false
-        titleRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        // Reveal: subtle borderless link, since it's the secondary action.
-        let revealButton = NSButton(title: "Reveal",
-                                    target: self,
-                                    action: #selector(libraryRevealItemClicked(_:)))
-        revealButton.bezelStyle = .accessoryBar
-        revealButton.isBordered = false
-        revealButton.controlSize = .small
-        revealButton.contentTintColor = .secondaryLabelColor
-        revealButton.identifier = NSUserInterfaceItemIdentifier(rawValue: item.id)
-
-        // Use: primary action with accent-colored bezel.
-        let useButton = NSButton(title: "Use",
-                                 target: self,
-                                 action: #selector(libraryUseClicked(_:)))
-        useButton.bezelStyle = .rounded
-        useButton.controlSize = .small
-        if #available(macOS 14.0, *) {
-            useButton.bezelColor = .controlAccentColor
-        }
-        useButton.identifier = NSUserInterfaceItemIdentifier(rawValue: item.id)
-
-        // Flexible spacer between the title block and the action buttons
-        // so the buttons always pin to the right edge regardless of how
-        // long or short the title is.
-        let spacer = NSView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let row = NSStackView(views: [titleRow, spacer, revealButton, useButton])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 10
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 12)
-
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 10
-        card.layer?.backgroundColor = NSColor.unemphasizedSelectedContentBackgroundColor.cgColor
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(row)
-
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: card.topAnchor),
-            row.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-        ])
-        return card
-    }
-
-    /// Pill-shaped badge with a tint that varies by category name. Used to
-    /// distinguish AI-generated clips from user-imported ones at a glance.
-    private func makeCategoryBadge(_ category: String) -> NSView {
-        let tint: NSColor
-        switch category.lowercased() {
-        case "generated": tint = .systemPurple
-        case "wallpaper": tint = .systemBlue
-        default:          tint = .systemGray
-        }
-
-        let label = NSTextField(labelWithString: category)
-        label.font = NSFont.systemFont(ofSize: 10, weight: .semibold)
-        label.textColor = tint
-        label.translatesAutoresizingMaskIntoConstraints = false
-
-        let pill = NSView()
-        pill.wantsLayer = true
-        pill.layer?.cornerRadius = 8
-        pill.layer?.backgroundColor = tint.withAlphaComponent(0.15).cgColor
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        pill.addSubview(label)
-
-        NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 3),
-            label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -3),
-            label.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
-            label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
-            pill.heightAnchor.constraint(equalToConstant: 18),
-        ])
-        // Don't let the pill stretch — it should hug its content.
-        pill.setContentHuggingPriority(.required, for: .horizontal)
-        return pill
-    }
-
-    private func refreshLibrary() {
-        libraryStatusLabel?.stringValue = "Scanning your library…"
-        libraryRefreshButton?.isEnabled = false
-        LibraryService.shared.loadManifest { [weak self] result in
-            guard let self = self else { return }
-            self.libraryRefreshButton?.isEnabled = true
-            switch result {
-            case .success(let items):
-                self.populateLibraryRows(items)
-                self.updateLibraryStatus(items)
-            case .failure(let error):
-                self.libraryStatusLabel?.stringValue =
-                    "Couldn't scan: \(error.localizedDescription)"
-            }
-        }
-    }
-
-    private func populateLibraryRows(_ items: [LibraryItem]) {
-        libraryStack?.arrangedSubviews.forEach { $0.removeFromSuperview() }
-
-        if items.isEmpty {
-            let empty = NSTextField(wrappingLabelWithString:
-                "Nothing here yet. Generate a wallpaper from the Generate tab, " +
-                "or drop your own .mp4 / .mov files into ~/Movies/LiveWall/Library/.")
-            empty.font = NSFont.systemFont(ofSize: 12)
-            empty.textColor = .tertiaryLabelColor
-            empty.alignment = .center
-            empty.preferredMaxLayoutWidth = 380
-            libraryStack.addArrangedSubview(empty)
-            empty.widthAnchor.constraint(equalTo: libraryStack.widthAnchor).isActive = true
-            return
-        }
-
-        for item in items {
-            let row = buildLibraryRow(item)
-            libraryStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: libraryStack.widthAnchor).isActive = true
-        }
-    }
-
-    private func updateLibraryStatus(_ items: [LibraryItem]) {
-        if items.isEmpty {
-            libraryStatusLabel?.stringValue = "Nothing in your library yet."
-        } else {
-            libraryStatusLabel?.stringValue =
-                "\(items.count) wallpaper\(items.count == 1 ? "" : "s") on disk"
-        }
-    }
-
-    // MARK: Library actions
-
-    @objc private func libraryRefreshClicked() {
-        refreshLibrary()
-    }
-
-    @objc private func libraryRotateClicked() {
-        controller?.rotateThroughLibrary()
-        loadValues()
-    }
-
-    @objc private func libraryRevealFolderClicked() {
-        let folder = LibraryService.shared.rootFolder
-        try? FileManager.default.createDirectory(
-            at: folder, withIntermediateDirectories: true)
-        NSWorkspace.shared.activateFileViewerSelecting([folder])
-    }
-
-    @objc private func libraryUseClicked(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue,
-              let item = LibraryService.shared.items.first(where: { $0.id == id }) else { return }
-        controller?.setVideoFile(item.videoURL)
-        loadValues()
-    }
-
-    @objc private func libraryRevealItemClicked(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue,
-              let item = LibraryService.shared.items.first(where: { $0.id == id }) else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([item.videoURL])
-    }
-
-    @objc private func libraryManifestDidLoad() {
-        let items = LibraryService.shared.items
-        populateLibraryRows(items)
-        updateLibraryStatus(items)
-    }
-
-    // MARK: Featured
-
-    /// Curated catalog tab. Mirrors the Library pane's structure but
-    /// each card has a thumbnail and the "Use" button kicks off a
-    /// download (cached for next time) before setting the wallpaper.
-    private func buildFeaturedPane() -> NSView {
-        featuredStatusLabel = NSTextField(labelWithString: "Loading…")
-        featuredStatusLabel.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        featuredStatusLabel.textColor = .secondaryLabelColor
-        featuredStatusLabel.lineBreakMode = .byTruncatingTail
-        featuredStatusLabel.maximumNumberOfLines = 1
-        featuredStatusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        featuredRefreshButton = NSButton(title: "Refresh",
-                                         target: self,
-                                         action: #selector(featuredRefreshClicked))
-        featuredRefreshButton.bezelStyle = .rounded
-        featuredRefreshButton.controlSize = .small
-
-        let topRowSpacer = NSView()
-        topRowSpacer.translatesAutoresizingMaskIntoConstraints = false
-        topRowSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let topRow = NSStackView(views: [featuredStatusLabel, topRowSpacer, featuredRefreshButton])
-        topRow.orientation = .horizontal
-        topRow.alignment = .centerY
-        topRow.spacing = 8
-        topRow.distribution = .fill
-
-        featuredStack = NSStackView()
-        featuredStack.orientation = .vertical
-        featuredStack.alignment = .leading
-        featuredStack.spacing = 10
-        featuredStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let docView = FlippedView()
-        docView.translatesAutoresizingMaskIntoConstraints = false
-        docView.addSubview(featuredStack)
-
-        let scrollView = NSScrollView()
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
-        scrollView.borderType = .noBorder
-        scrollView.drawsBackground = false
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.documentView = docView
-
-        NSLayoutConstraint.activate([
-            docView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
-            docView.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
-            docView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
-            docView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
-            featuredStack.leadingAnchor.constraint(equalTo: docView.leadingAnchor),
-            featuredStack.trailingAnchor.constraint(equalTo: docView.trailingAnchor),
-            featuredStack.topAnchor.constraint(equalTo: docView.topAnchor),
-            featuredStack.bottomAnchor.constraint(equalTo: docView.bottomAnchor),
-            scrollView.heightAnchor.constraint(greaterThanOrEqualToConstant: 360),
-        ])
-
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(featuredCatalogDidLoad),
-            name: FeaturedService.catalogLoadedNotification, object: nil)
-
-        refreshFeatured()
-
-        let pane = NSStackView(views: [topRow, scrollView])
-        pane.orientation = .vertical
-        pane.alignment = .leading
-        pane.spacing = 14
-        pane.distribution = .fill
-        pane.setHuggingPriority(.defaultLow, for: .horizontal)
-        fillWidth(pane)
-        return pane
-    }
-
-    /// One Featured row: thumbnail + title + category badge + Use button.
-    private func buildFeaturedRow(_ item: FeaturedItem) -> NSView {
-        // Thumbnail. Async-loaded; placeholder gradient until the image
-        // arrives. Wrapped in a view so we can mask to rounded corners.
-        let thumbWrap = NSView()
-        thumbWrap.wantsLayer = true
-        thumbWrap.layer?.cornerRadius = 6
-        thumbWrap.layer?.masksToBounds = true
-        thumbWrap.layer?.backgroundColor = NSColor.unemphasizedSelectedContentBackgroundColor.cgColor
-        thumbWrap.translatesAutoresizingMaskIntoConstraints = false
-
-        let thumbView = NSImageView()
-        thumbView.imageScaling = .scaleProportionallyUpOrDown
-        thumbView.translatesAutoresizingMaskIntoConstraints = false
-        thumbWrap.addSubview(thumbView)
-
-        // Async thumbnail fetch. URLSession cache handles repeat loads.
-        URLSession.shared.dataTask(with: item.thumbnailURL) { [weak thumbView] data, _, _ in
-            guard let data = data, let image = NSImage(data: data) else { return }
-            DispatchQueue.main.async {
-                thumbView?.image = image
-            }
-        }.resume()
-
-        // Title + category badge.
-        let title = NSTextField(labelWithString: item.title)
-        title.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
-        title.maximumNumberOfLines = 1
-        title.lineBreakMode = .byTruncatingMiddle
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let badge = makeCategoryBadge(item.category)
-
-        let titleRow = NSStackView(views: [title, badge])
-        titleRow.orientation = .horizontal
-        titleRow.alignment = .centerY
-        titleRow.spacing = 8
-        titleRow.translatesAutoresizingMaskIntoConstraints = false
-        titleRow.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let useButton = NSButton(title: useButtonTitle(for: item),
-                                 target: self,
-                                 action: #selector(featuredUseClicked(_:)))
-        useButton.bezelStyle = .rounded
-        useButton.controlSize = .small
-        if #available(macOS 14.0, *) {
-            useButton.bezelColor = .controlAccentColor
-        }
-        useButton.identifier = NSUserInterfaceItemIdentifier(rawValue: item.id)
-        featuredUseButtons[item.id] = useButton
-
-        let spacer = NSView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let textColumn = NSStackView(views: [titleRow])
-        textColumn.orientation = .vertical
-        textColumn.alignment = .leading
-        textColumn.spacing = 4
-        textColumn.translatesAutoresizingMaskIntoConstraints = false
-
-        let row = NSStackView(views: [thumbWrap, textColumn, spacer, useButton])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 14
-        row.translatesAutoresizingMaskIntoConstraints = false
-
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 10
-        card.layer?.backgroundColor = NSColor.unemphasizedSelectedContentBackgroundColor.cgColor
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(row)
-
-        NSLayoutConstraint.activate([
-            // Thumbnail is 16:10 at a fixed size for consistency.
-            thumbWrap.widthAnchor.constraint(equalToConstant: 96),
-            thumbWrap.heightAnchor.constraint(equalToConstant: 60),
-            thumbView.topAnchor.constraint(equalTo: thumbWrap.topAnchor),
-            thumbView.bottomAnchor.constraint(equalTo: thumbWrap.bottomAnchor),
-            thumbView.leadingAnchor.constraint(equalTo: thumbWrap.leadingAnchor),
-            thumbView.trailingAnchor.constraint(equalTo: thumbWrap.trailingAnchor),
-
-            // Pin the row inset from the card edges via explicit
-            // constraints rather than NSStackView.edgeInsets — the
-            // latter doesn't reliably pad the leading edge here.
-            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
-            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-        ])
-        return card
-    }
-
-    private func useButtonTitle(for item: FeaturedItem) -> String {
-        if FeaturedService.shared.isDownloading(item) { return "Downloading…" }
-        return FeaturedService.shared.isDownloaded(item) ? "Use" : "Get"
-    }
-
-    private func refreshFeatured() {
-        featuredStatusLabel?.stringValue = "Loading featured catalog…"
-        featuredRefreshButton?.isEnabled = false
-        FeaturedService.shared.loadCatalog { [weak self] result in
-            guard let self = self else { return }
-            self.featuredRefreshButton?.isEnabled = true
-            switch result {
-            case .success(let items):
-                self.populateFeaturedRows(items)
-                self.updateFeaturedStatus(items)
-            case .failure(let error):
-                self.featuredStatusLabel?.stringValue =
-                    "Couldn't load: \(error.localizedDescription)"
-            }
-        }
-    }
-
-    private func populateFeaturedRows(_ items: [FeaturedItem]) {
-        featuredStack?.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        featuredUseButtons.removeAll()
-
-        if items.isEmpty {
-            let empty = NSTextField(wrappingLabelWithString:
-                "No featured wallpapers right now. Check back soon, " +
-                "or generate your own from the Generate tab.")
-            empty.font = NSFont.systemFont(ofSize: 12)
-            empty.textColor = .tertiaryLabelColor
-            empty.alignment = .center
-            empty.preferredMaxLayoutWidth = 380
-            featuredStack.addArrangedSubview(empty)
-            empty.widthAnchor.constraint(equalTo: featuredStack.widthAnchor).isActive = true
-            return
-        }
-
-        for item in items {
-            let row = buildFeaturedRow(item)
-            featuredStack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: featuredStack.widthAnchor).isActive = true
-        }
-    }
-
-    private func updateFeaturedStatus(_ items: [FeaturedItem]) {
-        if items.isEmpty {
-            featuredStatusLabel?.stringValue = "Nothing featured yet."
-        } else {
-            featuredStatusLabel?.stringValue =
-                "\(items.count) curated wallpaper\(items.count == 1 ? "" : "s")"
-        }
-    }
-
-    @objc private func featuredRefreshClicked() {
-        refreshFeatured()
-    }
-
-    @objc private func featuredCatalogDidLoad() {
-        let items = FeaturedService.shared.items
-        populateFeaturedRows(items)
-        updateFeaturedStatus(items)
-    }
-
-    @objc private func featuredUseClicked(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue,
-              let item = FeaturedService.shared.items.first(where: { $0.id == id }) else { return }
-
-        // Already downloaded? Just set as wallpaper.
-        if FeaturedService.shared.isDownloaded(item) {
-            controller?.setVideoFile(FeaturedService.shared.localURL(for: item))
-            loadValues()
-            return
-        }
-
-        // Otherwise download then set.
-        sender.title = "Downloading…"
-        sender.isEnabled = false
-        FeaturedService.shared.download(item) { [weak self, weak sender] result in
-            guard let self = self else { return }
-            switch result {
-            case .success(let localURL):
-                sender?.isEnabled = true
-                sender?.title = "Use"
-                self.controller?.setVideoFile(localURL)
-                self.loadValues()
-            case .failure(let error):
-                sender?.isEnabled = true
-                sender?.title = "Get"
-                self.featuredStatusLabel?.stringValue =
-                    "Download failed: \(error.localizedDescription)"
-            }
-        }
-    }
-
     // MARK: Generate
 
     private func buildGeneratePane() -> NSView {
@@ -1795,9 +1240,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
                 self.generateStatusLabel.stringValue = "Saved to your Library and set as wallpaper."
                 self.controller?.setVideoFile(url)
                 self.loadValues()
-                LibraryService.shared.loadManifest { _ in
-                    self.refreshLibrary()
-                }
+                self.libraryPane.reload()
             case .failure(let error):
                 self.stopProgressTracking()
                 self.generateStatusLabel.stringValue = "Failed: \(error.localizedDescription)"
@@ -2215,6 +1658,22 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         hotkeyRecorder.isEnabled = prefs.hotkeyEnabled
 
         refreshHingeUI()
+        refreshActiveWallpaper()
+    }
+
+    /// Tell the galleries which file is the wallpaper right now, so they
+    /// can badge its tile.
+    private func refreshActiveWallpaper() {
+        let prefs = Preferences.shared
+        let path: String?
+        switch prefs.contentMode {
+        case .singleVideo: path = prefs.contentPath
+        case .videoFolder: path = controller?.currentFolderVideo?.path
+        case .web, .none:  path = nil
+        }
+        let text = prefs.wallpaperEnabled ? "Now playing" : "Selected"
+        libraryPane.setActivePath(path, text: text)
+        featuredPane.setActivePath(path, text: text)
     }
 
     private func rebuildScreenCheckboxes() {

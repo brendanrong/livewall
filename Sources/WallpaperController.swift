@@ -138,6 +138,12 @@ final class WallpaperController {
         applyMuteAcrossWindows()
     }
 
+    /// The file on screen right now in folder-rotation mode, so Settings can
+    /// show which one is playing. Nil when the source isn't a loaded folder.
+    var currentFolderVideo: URL? {
+        videoFiles.isEmpty ? nil : videoFiles[currentIndex % videoFiles.count]
+    }
+
     /// Skip immediately to the next video in folder-rotation mode.
     func nextVideo() {
         advanceVideo()
