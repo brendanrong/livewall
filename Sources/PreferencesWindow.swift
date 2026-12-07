@@ -15,9 +15,10 @@ private final class FlippedView: NSView {
 final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private weak var controller: WallpaperController?
 
+    // MARK: Now playing (strip above every tab, holds the master switch)
+    private var nowPlayingStrip: NowPlayingStripView!
+
     // MARK: General
-    private var enableToggle: NSSwitch!
-    private var enableHintLabel: NSTextField!
     private var sourceSegmented: NSSegmentedControl!
     private var sourceThumb: NSImageView!
     private var sourcePathLabel: NSTextField!
@@ -96,7 +97,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     init(controller: WallpaperController) {
         self.controller = controller
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 740, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 740, height: 660),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -123,15 +124,9 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     deinit { NotificationCenter.default.removeObserver(self) }
 
     @objc private func externalEnableStateChange() {
-        // Hotkey or status-menu toggle fired — refresh the master switch.
-        if let toggle = enableToggle {
-            toggle.state = Preferences.shared.wallpaperEnabled ? .on : .off
-        }
-        enableHintLabel?.stringValue = enableHintText(on: Preferences.shared.wallpaperEnabled)
-    }
-
-    private func enableHintText(on: Bool) -> String {
-        on ? "Showing on your displays" : "Off — your normal desktop is visible"
+        // Switch, hotkey or status-menu toggle fired. The strip refreshes
+        // itself; the tile badges ("Now playing" / "Selected") need a nudge.
+        refreshActiveWallpaper()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not implemented") }
@@ -170,12 +165,16 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         separator.boxType = .separator
         separator.translatesAutoresizingMaskIntoConstraints = false
 
+        let strip = NowPlayingStripView(controller: controller)
+        nowPlayingStrip = strip
+
         let detail = NSView()
         detail.translatesAutoresizingMaskIntoConstraints = false
         detailContainer = detail
 
         root.addSubview(sidebar)
         root.addSubview(separator)
+        root.addSubview(strip)
         root.addSubview(detail)
 
         NSLayoutConstraint.activate([
@@ -194,9 +193,13 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             separator.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             separator.widthAnchor.constraint(equalToConstant: 1),
 
+            strip.leadingAnchor.constraint(equalTo: separator.trailingAnchor),
+            strip.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            strip.topAnchor.constraint(equalTo: root.topAnchor),
+
             detail.leadingAnchor.constraint(equalTo: separator.trailingAnchor),
             detail.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            detail.topAnchor.constraint(equalTo: root.topAnchor),
+            detail.topAnchor.constraint(equalTo: strip.bottomAnchor),
             detail.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
 
@@ -378,24 +381,6 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     // MARK: General
 
     private func buildGeneralPane() -> NSView {
-        // ── LiveWall master toggle (its own card, top of pane) ──
-        enableToggle = smallSwitch(target: self, action: #selector(enableToggleChanged))
-
-        enableHintLabel = NSTextField(labelWithString: "")
-        enableHintLabel.font = NSFont.systemFont(ofSize: 11)
-        enableHintLabel.textColor = .secondaryLabelColor
-        enableHintLabel.lineBreakMode = .byTruncatingTail
-        enableHintLabel.maximumNumberOfLines = 1
-        enableHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        // The hint sits inline with the toggle; keep it short.
-        let toggleCluster = NSStackView(views: [enableHintLabel, enableToggle])
-        toggleCluster.orientation = .horizontal
-        toggleCluster.spacing = 10
-        toggleCluster.alignment = .centerY
-        let liveWallRow = makeRow(icon: "power", title: "LiveWall", control: toggleCluster)
-        let liveWallCard = makeCard([liveWallRow])
-
         // ── Source card ─────────────────────────────────────────
         sourceSegmented = NSSegmentedControl(
             labels: ["File", "Folder", "URL"],
@@ -505,7 +490,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
                                         content: systemCard)
 
         // Compose pane.
-        let pane = NSStackView(views: [liveWallCard, sourceSection, systemSection])
+        let pane = NSStackView(views: [sourceSection, systemSection])
         pane.orientation = .vertical
         pane.alignment = .leading
         pane.spacing = 20
@@ -1607,10 +1592,6 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private func loadValues() {
         let prefs = Preferences.shared
 
-        // Master enable
-        enableToggle.state = prefs.wallpaperEnabled ? .on : .off
-        enableHintLabel.stringValue = enableHintText(on: prefs.wallpaperEnabled)
-
         // Source segmented
         switch prefs.contentMode {
         case .singleVideo:  sourceSegmented.selectedSegment = 0
@@ -1658,6 +1639,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         hotkeyRecorder.isEnabled = prefs.hotkeyEnabled
 
         refreshHingeUI()
+        nowPlayingStrip.reload()
         refreshActiveWallpaper()
     }
 
@@ -2052,11 +2034,6 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             controller?.setWebURL(input.stringValue)
         }
         loadValues()
-    }
-
-    @objc private func enableToggleChanged() {
-        controller?.setEnabled(enableToggle.state == .on)
-        enableHintLabel.stringValue = enableHintText(on: enableToggle.state == .on)
     }
 
     @objc private func launchAtLoginChanged() {
