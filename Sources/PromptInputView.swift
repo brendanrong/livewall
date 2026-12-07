@@ -57,8 +57,8 @@ final class PromptInputView: NSView {
     fileprivate let textView = PromptTextView(frame: .zero)
     private let scrollView = NSScrollView()
     private var scrollViewHeightConstraint: NSLayoutConstraint!
-    private static let minTextHeight: CGFloat = 28
-    private static let maxTextHeight: CGFloat = 110  // ~5 lines at 14pt
+    private static let minTextHeight: CGFloat = 72   // ~4 lines: room for the how-to placeholder
+    private static let maxTextHeight: CGFloat = 150  // ~8 lines at 14pt
     private let folderButton = NSButton()
     private let chipsRow = NSStackView()
     private let dashedBorder = CAShapeLayer()
@@ -390,7 +390,9 @@ fileprivate final class PromptTextView: NSTextView {
         style.lineBreakMode = .byWordWrapping
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font ?? NSFont.systemFont(ofSize: 14),
-            .foregroundColor: NSColor.tertiaryLabelColor,
+            // Secondary, not tertiary: the placeholder now holds the
+            // instructions, so it has to be comfortably readable.
+            .foregroundColor: NSColor.secondaryLabelColor,
             .paragraphStyle: style,
         ]
         let inset = textContainerInset

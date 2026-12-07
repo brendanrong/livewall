@@ -88,6 +88,9 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private var generateExpectedDuration: TimeInterval = 90
     private var generateProgressTimer: Timer?
     private var generatePromptInput: PromptInputView!
+    private var generateLatestSection: NSStackView!
+    private var generateLatestTile: WallpaperTileView!
+    private var generateLatestItem: LibraryItem?
 
     // MARK: Sidebar state
     private var sidebarItems: [SidebarItemButton] = []
@@ -905,8 +908,11 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         // Enter to submit. Up to 2 attachments — first is start frame,
         // second is end frame.
         generatePromptInput = PromptInputView()
+        // The placeholder carries the how-to that used to sit above the
+        // box as three paragraphs.
         generatePromptInput.placeholderString =
-            "A cinematic shot of red smoke drifting on a black background..."
+            "Describe your wallpaper, like red smoke drifting on a black background. " +
+            "Drop in an image to use it as the first frame, and a second one as the last frame."
         generatePromptInput.uploadHandler = { url, completion in
             ImageUploadService.shared.uploadImage(at: url, completion: completion)
         }
@@ -1002,70 +1008,88 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             self, selector: #selector(generatePhaseChanged),
             name: LeonardoService.phaseChangedNotification, object: nil)
 
-        // Two captions explaining the modes (text to video, image to
-        // video) with bold prefixes, plus a quieter reassurance line
-        // below about the cost label. NSAttributedString gives us inline
-        // bold without needing two NSTextFields per line.
-        let captionFont = NSFont.systemFont(ofSize: 12)
-        let captionBold = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        let captionAttrs: [NSAttributedString.Key: Any] = [
-            .font: captionFont,
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ]
-        let captionBoldAttrs: [NSAttributedString.Key: Any] = [
-            .font: captionBold,
-            .foregroundColor: NSColor.labelColor,
-        ]
-
-        func captionLabel(boldPrefix: String, body: String) -> NSTextField {
-            let s = NSMutableAttributedString()
-            s.append(NSAttributedString(string: boldPrefix, attributes: captionBoldAttrs))
-            s.append(NSAttributedString(string: " " + body, attributes: captionAttrs))
-            let label = NSTextField(labelWithAttributedString: s)
-            label.lineBreakMode = .byWordWrapping
-            label.maximumNumberOfLines = 0
-            return label
-        }
-
-        let textToVideoLabel = captionLabel(
-            boldPrefix: "Text to Video:",
-            body: "Type a prompt and hit Generate.")
-        let imageToVideoLabel = captionLabel(
-            boldPrefix: "Image to Video:",
-            body: "Drag an image into the prompt box (or click the photo icon) to use as a starting frame. Add a second image as an ending frame and the model will interpolate between them.")
-
         // Reassurance caption — generations are free for the user, the
         // cost label is just there for transparency about what each
-        // generation actually burns through on the API bill.
+        // generation actually burns through on the API bill. Sits under
+        // the prompt box, next to the price it explains.
         let costNoteLabel = NSTextField(labelWithString:
             "Don't worry, all generations are free for you to use. The cost is just there so you know how much it's burning me.")
         costNoteLabel.font = NSFont.systemFont(ofSize: 11)
-        costNoteLabel.textColor = .tertiaryLabelColor
+        costNoteLabel.textColor = .secondaryLabelColor
         costNoteLabel.lineBreakMode = .byWordWrapping
         costNoteLabel.maximumNumberOfLines = 0
 
+        // Most recent generated clip, so a finished video shows up here
+        // and not only over in Library.
+        generateLatestTile = WallpaperTileView()
+        generateLatestTile.translatesAutoresizingMaskIntoConstraints = false
+        generateLatestTile.onActivate = { [weak self] in
+            guard let self = self, let item = self.generateLatestItem else { return }
+            self.controller?.setVideoFile(item.videoURL)
+            self.loadValues()
+        }
+        let latestHolder = NSView()
+        latestHolder.translatesAutoresizingMaskIntoConstraints = false
+        latestHolder.addSubview(generateLatestTile)
+        NSLayoutConstraint.activate([
+            generateLatestTile.leadingAnchor.constraint(equalTo: latestHolder.leadingAnchor),
+            generateLatestTile.topAnchor.constraint(equalTo: latestHolder.topAnchor),
+            generateLatestTile.bottomAnchor.constraint(equalTo: latestHolder.bottomAnchor),
+            generateLatestTile.widthAnchor.constraint(equalToConstant: 200),
+            generateLatestTile.heightAnchor.constraint(equalToConstant: 125),
+        ])
+        generateLatestSection = makeSection(symbol: "clock.arrow.circlepath",
+                                            title: "Latest generation",
+                                            content: latestHolder)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(generateLibraryDidLoad),
+            name: LibraryService.manifestLoadedNotification, object: nil)
+        refreshGenerateLatest()
+
         let pane = NSStackView(views: [
-            textToVideoLabel,
-            imageToVideoLabel,
-            costNoteLabel,
             optionsRow,
             generatePromptInput,
             generateStatusLabel,
             generateProgressBar,
+            costNoteLabel,
+            generateLatestSection,
         ])
         pane.orientation = .vertical
         pane.alignment = .leading
-        pane.spacing = 18
+        pane.spacing = 14
         pane.distribution = .fill
         pane.setHuggingPriority(.defaultLow, for: .horizontal)
-        // Tight spacing inside the explanation block, then a real gap
-        // before the prompt box so the captions feel like a separate
-        // section.
-        pane.setCustomSpacing(6, after: textToVideoLabel)
-        pane.setCustomSpacing(6, after: imageToVideoLabel)
+        pane.setCustomSpacing(8, after: generatePromptInput)
+        pane.setCustomSpacing(8, after: generateStatusLabel)
         pane.setCustomSpacing(20, after: costNoteLabel)
         fillWidth(pane)
         return pane
+    }
+
+    /// Point the "Latest generation" tile at the newest clip in the
+    /// Library's Generated folder, or hide the section if there isn't one.
+    private func refreshGenerateLatest() {
+        // LibraryService returns items newest first.
+        let latest = LibraryService.shared.items.first { $0.category == "Generated" }
+        generateLatestItem = latest
+        generateLatestSection?.isHidden = (latest == nil)
+        guard let item = latest, let tile = generateLatestTile else { return }
+
+        tile.configure(title: WallpaperNaming.pretty(item.title), detail: nil)
+        tile.previewURL = item.videoURL
+        TileThumbnailCache.localVideoFrame(for: item.videoURL) { [weak self] image in
+            guard let self = self, self.generateLatestItem?.id == item.id else { return }
+            if let image = image {
+                self.generateLatestTile.setThumbnail(image)
+            } else {
+                self.generateLatestTile.setSymbol("film")
+            }
+        }
+        refreshActiveWallpaper()
+    }
+
+    @objc private func generateLibraryDidLoad() {
+        refreshGenerateLatest()
     }
 
     /// One labelled-control group for the options row: small uppercase
@@ -1657,6 +1681,14 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         let text = prefs.wallpaperEnabled ? "Now playing" : "Selected"
         libraryPane.setActivePath(path, text: text)
         featuredPane.setActivePath(path, text: text)
+
+        if let latest = generateLatestItem, let path = path {
+            let isLatest = URL(fileURLWithPath: path).standardizedFileURL.path
+                == latest.videoURL.standardizedFileURL.path
+            generateLatestTile?.setActive(isLatest, text: text)
+        } else {
+            generateLatestTile?.setActive(false)
+        }
     }
 
     private func rebuildScreenCheckboxes() {
