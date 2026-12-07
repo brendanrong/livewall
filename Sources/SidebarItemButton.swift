@@ -78,6 +78,9 @@ final class SidebarFooterButton: NSButton {
             imageHugsTitle = true
         }
 
+        // Without this, VoiceOver reads the symbol's own name ("love").
+        if let title = title { setAccessibilityLabel(title) }
+
         let width = title == nil ? 24 : ceil(intrinsicContentSize.width) + 10
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: width),
