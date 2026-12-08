@@ -60,7 +60,8 @@ final class ImageGenerationService {
     /// `progress` fires on the main queue each time an image is saved, with
     /// how many are done. `completion` fires once with the saved files. A
     /// set that only partly succeeds still counts: the images that worked
-    /// are returned.
+    /// are returned. A cancel is always a failure, even if some images were
+    /// already saved; those stay in the Library.
     func generate(prompt: String,
                   model: EachlabsImageModel,
                   count: Int,
@@ -75,12 +76,13 @@ final class ImageGenerationService {
             .joined(separator: "")
             .prefix(40))
             .trimmingCharacters(in: CharacterSet.whitespaces.union(.punctuationCharacters))
+        let name = safePrompt.isEmpty ? "image" : safePrompt
         let stamp = Int(Date().timeIntervalSince1970)
         let generated = LeonardoService.shared.outputFolder
         // A set keeps its timestamp on the folder; the files inside are
         // numbered so they sort in the order they were asked for.
         let folder = count > 1
-            ? generated.appendingPathComponent("\(safePrompt)-\(stamp)", isDirectory: true)
+            ? generated.appendingPathComponent("\(name)-\(stamp)", isDirectory: true)
             : generated
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
@@ -90,8 +92,8 @@ final class ImageGenerationService {
 
         for index in 0..<count {
             let dest = count > 1
-                ? folder.appendingPathComponent("\(safePrompt) \(index + 1).jpg")
-                : folder.appendingPathComponent("\(safePrompt)-\(stamp).jpg")
+                ? folder.appendingPathComponent("\(name) \(index + 1).jpg")
+                : folder.appendingPathComponent("\(name)-\(stamp).jpg")
             group.enter()
             makeOne(prompt: prompt, model: model, dest: dest) { result in
                 switch result {
@@ -107,9 +109,9 @@ final class ImageGenerationService {
 
         group.notify(queue: .main) {
             let files = saved.keys.sorted().compactMap { saved[$0] }
-            if files.isEmpty {
+            if files.isEmpty || self.cancelled {
                 // Don't leave an empty set folder behind.
-                if count > 1 { try? FileManager.default.removeItem(at: folder) }
+                if count > 1, files.isEmpty { try? FileManager.default.removeItem(at: folder) }
                 let message = self.cancelled ? "Cancelled" : (firstError ?? "No image came back")
                 completion(.failure(NSError(domain: "LiveWall.Images", code: 0,
                                             userInfo: [NSLocalizedDescriptionKey: message])))
