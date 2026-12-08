@@ -136,7 +136,17 @@ final class EachlabsService {
             LeonardoService.debugLog("eachlabs start HTTP \(status) body=\(text.prefix(500))")
             DispatchQueue.main.async {
                 if let error = error {
-                    completion(.failure(EachlabsError(message: error.localizedDescription, canFallBack: true)))
+                    // Only fall back when the request can't have reached
+                    // eachlabs. After a timeout or a dropped connection the
+                    // clip may be running there, and Leonardo would bill a
+                    // second one.
+                    let neverSent: Set<URLError.Code> = [
+                        .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .secureConnectionFailed,
+                    ]
+                    let code = (error as? URLError)?.code
+                    completion(.failure(EachlabsError(
+                        message: error.localizedDescription,
+                        canFallBack: code.map(neverSent.contains) ?? false)))
                     return
                 }
                 let json = Self.json(data)
@@ -145,11 +155,18 @@ final class EachlabsService {
                     completion(.success(id))
                     return
                 }
-                let said = [json?["error"] as? String, json?["details"] as? String]
+                // `details` is a plain string on some errors and an object
+                // with a `message` on others.
+                let details = (json?["details"] as? String)
+                    ?? ((json?["details"] as? [String: Any])?["message"] as? String)
+                let said = [json?["error"] as? String, details]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ". ")
+                // A 4xx or a 503 is eachlabs saying no before anything ran.
+                // Any other answer leaves it unclear whether a clip started.
+                let turnedAway = (400..<500).contains(status) || status == 503
                 completion(.failure(EachlabsError(
                     message: said.isEmpty ? "eachlabs request failed (HTTP \(status))" : said,
-                    canFallBack: !Self.isSafetyRefusal(text))))
+                    canFallBack: turnedAway && !Self.isSafetyRefusal(text))))
             }
         }.resume()
     }
@@ -162,6 +179,7 @@ final class EachlabsService {
               droppedPolls: Int = 0,
               completion: @escaping (Result<URL, EachlabsError>) -> Void) {
         if isCancelled() {
+            cancel(id: id)
             completion(.failure(EachlabsError(message: "Cancelled", canFallBack: false)))
             return
         }
@@ -213,17 +231,40 @@ final class EachlabsService {
                         completion(.failure(EachlabsError(
                             message: "Generation finished but no video came back", canFallBack: false)))
                     }
-                case "failed", "cancelled":
-                    let reason = (json["logs"] as? String) ?? (json["error"] as? String) ?? ""
-                    LeonardoService.debugLog("eachlabs \(status) reason=\(reason.prefix(500))")
+                case "error", "failed", "cancelled":
+                    // eachlabs reports a failed clip as "error" and puts
+                    // the reason in `output`; older pages say "failed" with
+                    // the reason in `logs`. Read both.
+                    let envelope = json["output"] as? [String: Any]
+                    let code = envelope?["error_code"] as? String ?? ""
+                    let reason = (envelope?["error_message"] as? String)
+                        ?? (envelope?["error"] as? String)
+                        ?? (json["logs"] as? String)
+                        ?? (json["error"] as? String)
+                        ?? ""
+                    LeonardoService.debugLog("eachlabs \(status) code=\(code) reason=\(reason.prefix(500))")
                     completion(.failure(EachlabsError(
                         message: reason.isEmpty ? "Generation failed on eachlabs"
                                                 : "Generation failed: \(reason.prefix(200))",
-                        canFallBack: !Self.isSafetyRefusal(reason))))
-                default: // starting, processing
+                        canFallBack: !Self.isSafetyRefusal(code + " " + reason))))
+                default: // created, starting, processing
                     again(0)
                 }
             }
+        }.resume()
+    }
+
+    /// POST /v1/prediction/{id}/cancel, so a cancelled clip stops costing
+    /// money where the provider can stop it. Best effort: eachlabs says
+    /// not every provider can, and nothing here waits on the answer.
+    private func cancel(id: String) {
+        var req = URLRequest(url: baseURL.appendingPathComponent("prediction/\(id)/cancel"))
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(Secrets.eachlabsAPIKey)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 30
+        URLSession.shared.dataTask(with: req) { _, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            LeonardoService.debugLog("eachlabs cancel HTTP \(status)")
         }.resume()
     }
 
@@ -233,7 +274,7 @@ final class EachlabsService {
     /// for, or who is asking. Those are never retried on another provider.
     static func isSafetyRefusal(_ text: String) -> Bool {
         let lower = text.lowercased()
-        return ["end_user_blocked", "safety_preflight_blocked", "content filter",
+        return ["end_user_blocked", "safety_preflight_blocked", "content filter", "content_filter",
                 "content policy", "safety checker", "moderation", "nsfw", "sensitive"]
             .contains { lower.contains($0) }
     }
