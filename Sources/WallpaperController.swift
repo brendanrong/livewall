@@ -120,6 +120,16 @@ final class WallpaperController {
         setVideoFolder(LibraryService.shared.rootFolder)
     }
 
+    /// Rotate through one folder of generated images as a carousel. Turns
+    /// rotation on at 5 minutes if the user never set an interval; the
+    /// Playback pane then exposes the controls.
+    func rotateThroughSet(_ folder: URL) {
+        if Preferences.shared.rotationInterval <= 0 {
+            Preferences.shared.rotationInterval = 5 * 60
+        }
+        setVideoFolder(folder)
+    }
+
     func setWebURL(_ urlString: String) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

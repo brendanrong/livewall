@@ -378,7 +378,8 @@ final class LeonardoService {
             onLeonardo()
         }
 
-        EachlabsService.shared.start(route: route, prompt: prompt, duration: duration) { [weak self] started in
+        EachlabsService.shared.start(slug: route.slug,
+                                     input: route.input(prompt: prompt, duration: duration)) { [weak self] started in
             guard let self = self else { return }
             // A cancel that landed while this was starting is picked up by
             // the first poll, which also tells eachlabs to stop the clip.
