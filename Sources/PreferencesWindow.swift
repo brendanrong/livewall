@@ -1300,6 +1300,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Generate actions
 
     @objc private func generateClicked() {
+        // Return in the prompt box lands here too. While a generation is
+        // running the button is disabled, and a second start would bill
+        // twice and un-cancel the first.
+        guard generateButton.isEnabled else { return }
         let prompt = generatePromptInput.promptText
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else {
