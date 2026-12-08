@@ -109,7 +109,10 @@ final class NowPlayingStripView: NSView {
             showVideo(url)
 
         case .videoFolder:
-            let name = prefs.contentPath.map { ($0 as NSString).lastPathComponent } ?? "Folder"
+            // A generated image set's folder ends in a timestamp that keeps
+            // it unique on disk; it isn't worth showing.
+            let name = (prefs.contentPath.map { ($0 as NSString).lastPathComponent } ?? "Folder")
+                .replacingOccurrences(of: #"-\d{8,}$"#, with: "", options: .regularExpression)
             titleLabel.stringValue = name
             captionLabel.stringValue = on ? "Rotating through this folder" : offCaption
             if let current = controller?.currentFolderVideo {
