@@ -88,6 +88,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private var generateExpectedDuration: TimeInterval = 90
     private var generateProgressTimer: Timer?
     private var generatePromptInput: PromptInputView!
+    private var generateVideoOptionsRow: NSView!
+    /// Both nil while there is no eachlabs key: images only exist there.
+    private var generateKindControl: NSSegmentedControl?
+    private var generateImageOptions: ImageGenerateOptionsView?
     private var generateLatestSection: NSStackView!
     private var generateLatestTile: WallpaperTileView!
     private var generateLatestItem: LibraryItem?
@@ -919,11 +923,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         // Enter to submit. Up to 2 attachments — first is start frame,
         // second is end frame.
         generatePromptInput = PromptInputView()
-        // The placeholder carries the how-to that used to sit above the
-        // box as three paragraphs.
-        generatePromptInput.placeholderString =
-            "Describe your wallpaper, like red smoke drifting on a black background. " +
-            "Drop in an image to use it as the first frame, and a second one as the last frame."
+        // The placeholder carries the how-to; applyGenerateKind sets it.
         generatePromptInput.uploadHandler = { url, completion in
             ImageUploadService.shared.uploadImage(at: url, completion: completion)
         }
@@ -991,6 +991,21 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         optionsRow.alignment = .bottom
         optionsRow.spacing = 28
         optionsRow.translatesAutoresizingMaskIntoConstraints = false
+        generateVideoOptionsRow = optionsRow
+
+        // Video / Image switch and the Image options row.
+        var modeViews: [NSView] = []
+        if EachlabsService.shared.isConfigured {
+            let kind = NSSegmentedControl(labels: ["Video", "Image"], trackingMode: .selectOne,
+                                          target: self, action: #selector(generateKindChanged))
+            kind.selectedSegment = Preferences.shared.generateKind == "image" ? 1 : 0
+            kind.controlSize = .large
+            generateKindControl = kind
+            let imageOptions = ImageGenerateOptionsView()
+            imageOptions.onChange = { [weak self] in self?.refreshCostLabel() }
+            generateImageOptions = imageOptions
+            modeViews = [kind, imageOptions]
+        }
 
         // Status text — empty by default. Only fills with text once a
         // generation actually runs (Starting…, Generating video…, etc).
@@ -1057,8 +1072,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             name: LibraryService.manifestLoadedNotification, object: nil)
         refreshGenerateLatest()
 
-        let pane = NSStackView(views: [
-            optionsRow,
+        let pane = NSStackView(views: modeViews.prefix(1) + [optionsRow] + modeViews.dropFirst() + [
             generatePromptInput,
             generateStatusLabel,
             generateProgressBar,
@@ -1074,6 +1088,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         pane.setCustomSpacing(8, after: generateStatusLabel)
         pane.setCustomSpacing(20, after: costNoteLabel)
         fillWidth(pane)
+        applyGenerateKind()
 
         // The prompt box grows with long prompts and attached images, and a
         // running generation adds a status line and progress bar. Let the
@@ -1109,6 +1124,26 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             fill,
         ])
         return scrollView
+    }
+
+    private var isImageMode: Bool { generateKindControl?.selectedSegment == 1 }
+
+    @objc private func generateKindChanged() {
+        Preferences.shared.generateKind = isImageMode ? "image" : "video"
+        applyGenerateKind()
+    }
+
+    /// Show the option row and placeholder that match Video or Image mode.
+    private func applyGenerateKind() {
+        let image = isImageMode
+        generateVideoOptionsRow.isHidden = image
+        generateImageOptions?.isHidden = !image
+        generatePromptInput.placeholderString = image
+            ? "Describe your wallpaper, like misty mountains at sunrise. " +
+              "Make several and they rotate as a carousel."
+            : "Describe your wallpaper, like red smoke drifting on a black background. " +
+              "Drop in an image to use it as the first frame, and a second one as the last frame."
+        refreshCostLabel()
     }
 
     /// Point the "Latest generation" tile at the newest clip in the
@@ -1237,6 +1272,12 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     /// (managed by the progress code) and we leave it alone.
     private func refreshCostLabel() {
         guard let button = generateButton else { return }
+        if isImageMode, let options = generateImageOptions {
+            if button.isEnabled {
+                button.title = String(format: "Generate · ~$%.2f", options.estimatedCostUSD)
+            }
+            return
+        }
         let model = currentSelectedModel
         let resRaw = (generateResolutionPopup?.selectedItem?.representedObject as? String)
             ?? model.defaultResolution.rawValue
@@ -1263,6 +1304,10 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else {
             generateStatusLabel.stringValue = "Type something into the prompt first."
+            return
+        }
+        if isImageMode, let options = generateImageOptions {
+            generateImages(prompt: prompt, model: options.model, count: options.count)
             return
         }
         let model = currentSelectedModel
@@ -1306,8 +1351,46 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Image mode: make one image, or a set that becomes a carousel.
+    private func generateImages(prompt: String, model: EachlabsImageModel, count: Int) {
+        generateButton.isEnabled = false
+        generateCancelButton.isHidden = false
+        generateStatusLabel.stringValue = count == 1 ? "Generating image…" : "Generating \(count) images…"
+        startProgressTracking(expectedSeconds: 60)
+
+        ImageGenerationService.shared.generate(prompt: prompt, model: model, count: count, progress: { [weak self] done in
+            guard count > 1 else { return }
+            self?.generateStatusLabel.stringValue = "Generating \(count) images… \(done) done"
+        }) { [weak self] result in
+            guard let self = self else { return }
+            self.generateButton.isEnabled = true
+            self.generateCancelButton.isHidden = true
+            switch result {
+            case .success(let files):
+                self.completeProgress()
+                if files.count > 1 {
+                    self.controller?.rotateThroughSet(files[0].deletingLastPathComponent())
+                    let mins = max(1, Int(Preferences.shared.rotationInterval / 60))
+                    let every = mins == 1 ? "minute" : "\(mins) minutes"
+                    self.generateStatusLabel.stringValue =
+                        "Saved \(files.count) images to your Library. They rotate every \(every). Change that in Playback."
+                } else {
+                    self.controller?.setVideoFile(files[0])
+                    self.generateStatusLabel.stringValue = "Saved to your Library and set as wallpaper."
+                }
+                self.loadValues()
+                self.libraryPane.reload()
+            case .failure(let error):
+                self.stopProgressTracking()
+                self.generateStatusLabel.stringValue = "Failed: \(error.localizedDescription)"
+            }
+            self.refreshCostLabel()
+        }
+    }
+
     @objc private func generateCancelClicked() {
         LeonardoService.shared.cancel()
+        ImageGenerationService.shared.cancel()
         stopProgressTracking()
     }
 
@@ -1335,8 +1418,12 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     /// off the model's expected duration and the actual clock — fills to
     /// 95% over expected duration, then holds until completion.
     private func startProgressTracking(for model: LeonardoModel, clipDuration: Int) {
+        startProgressTracking(expectedSeconds: model.expectedSeconds(forClipDuration: clipDuration))
+    }
+
+    private func startProgressTracking(expectedSeconds: TimeInterval) {
         generateStartTime = Date()
-        generateExpectedDuration = model.expectedSeconds(forClipDuration: clipDuration)
+        generateExpectedDuration = expectedSeconds
         generateProgressBar.isHidden = false
         generateProgressBar.doubleValue = 5
         generateProgressTimer?.invalidate()

@@ -53,6 +53,9 @@ final class Preferences {
         static let generateModel = "generateModel"
         static let generateResolution = "generateResolution"
         static let generateDuration = "generateDuration"
+        static let generateKind = "generateKind"               // "video" or "image"
+        static let generateImageModel = "generateImageModel"
+        static let generateImageCount = "generateImageCount"
         // Hinge fold (lid-angle driven desktop fold)
         static let hingeFoldEnabled = "hingeFoldEnabled"
         static let hingeIntensityTilt = "hingeIntensityTilt"  // single intensity, 0.2…1.0 (name kept so saved values survive)
@@ -72,6 +75,7 @@ final class Preferences {
             pauseOnBattery, pauseOnFullscreen, shuffle, lastSettingsSection,
             crossFade, perScreenSources, hasCompletedFirstLaunch, showDockIcon,
             generateModel, generateResolution, generateDuration,
+            generateKind, generateImageModel, generateImageCount,
             hingeFoldEnabled, hingeStyle, hingeIntensityTilt, hingeIntensityBlur,
             hingeClearAngle, hingePauseNearClose, hingePauseBelow, hingeFadeToBlack,
         ]
@@ -304,6 +308,27 @@ final class Preferences {
     var generateResolution: String {
         get { defaults.string(forKey: Key.generateResolution) ?? "RESOLUTION_1440" }
         set { defaults.set(newValue, forKey: Key.generateResolution) }
+    }
+
+    /// Whether the Generate pane was last making videos or still images.
+    var generateKind: String {
+        get { defaults.string(forKey: Key.generateKind) ?? "video" }
+        set { defaults.set(newValue, forKey: Key.generateKind) }
+    }
+
+    /// Last-selected image model. Default: FLUX 3 Klein, the cheapest 4K.
+    var generateImageModel: String {
+        get { defaults.string(forKey: Key.generateImageModel) ?? EachlabsImageModel.flux3Klein.rawValue }
+        set { defaults.set(newValue, forKey: Key.generateImageModel) }
+    }
+
+    /// How many images the last Generate made. Default: 1.
+    var generateImageCount: Int {
+        get {
+            if defaults.object(forKey: Key.generateImageCount) == nil { return 1 }
+            return defaults.integer(forKey: Key.generateImageCount)
+        }
+        set { defaults.set(newValue, forKey: Key.generateImageCount) }
     }
 
     /// Last-selected duration in seconds. Default: 8s (matches Veo default).

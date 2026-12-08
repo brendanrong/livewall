@@ -104,8 +104,10 @@ struct EachlabsError: LocalizedError {
 }
 
 /// Talks to the eachlabs prediction API: start a job, then poll it until
-/// it hands back a video URL. `LeonardoService` owns the pipeline around
-/// it (phases, download, fallback), so this only does the two calls.
+/// it hands back the URL of the finished video or image. The callers own
+/// the pipeline around it (`LeonardoService` for video, with phases,
+/// download and fallback; `ImageGenerationService` for stills), so this
+/// only does the two calls.
 final class EachlabsService {
 
     static let shared = EachlabsService()
@@ -132,12 +134,12 @@ final class EachlabsService {
 
     /// POST /v1/prediction. Completion fires on the main queue with the
     /// prediction id.
-    func start(route: EachlabsRoute, prompt: String, duration: Int,
+    func start(slug: String, input: [String: Any],
                completion: @escaping (Result<String, EachlabsError>) -> Void) {
         let body: [String: Any] = [
-            "model": route.slug,
+            "model": slug,
             "version": "1.0.0",
-            "input": route.input(prompt: prompt, duration: duration),
+            "input": input,
             "safety_identifier": installID,
         ]
         var req = URLRequest(url: baseURL.appendingPathComponent("prediction"))
@@ -147,7 +149,7 @@ final class EachlabsService {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.timeoutInterval = 30
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        LeonardoService.debugLog("eachlabs POST /prediction model=\(route.slug) duration=\(duration)")
+        LeonardoService.debugLog("eachlabs POST /prediction model=\(slug)")
 
         URLSession.shared.dataTask(with: req) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -191,7 +193,7 @@ final class EachlabsService {
     }
 
     /// GET /v1/prediction/{id} every 3 seconds until it settles. Completion
-    /// fires on the main queue with the finished video's URL.
+    /// fires on the main queue with the finished video's or image's URL.
     func poll(id: String,
               isCancelled: @escaping () -> Bool,
               attempt: Int = 0,
@@ -243,12 +245,12 @@ final class EachlabsService {
                     if let cost = (json["metrics"] as? [String: Any])?["cost"] {
                         LeonardoService.debugLog("eachlabs cost=\(cost)")
                     }
-                    if let url = Self.videoURL(from: json["output"]) {
+                    if let url = Self.mediaURL(from: json["output"]) {
                         completion(.success(url))
                     } else {
                         // Already billed, so don't pay Leonardo for a second one.
                         completion(.failure(EachlabsError(
-                            message: "Generation finished but no video came back", canFallBack: false)))
+                            message: "Generation finished but nothing came back", canFallBack: false)))
                     }
                 case "error", "failed", "cancelled":
                     // eachlabs reports a failed clip as "error" and puts
@@ -305,12 +307,12 @@ final class EachlabsService {
 
     /// `output` is documented as a URL string. Some models wrap it in a
     /// list or an object, so accept those shapes too.
-    private static func videoURL(from output: Any?) -> URL? {
+    private static func mediaURL(from output: Any?) -> URL? {
         if let s = output as? String { return URL(string: s) }
-        if let list = output as? [Any] { return list.lazy.compactMap { videoURL(from: $0) }.first }
+        if let list = output as? [Any] { return list.lazy.compactMap { mediaURL(from: $0) }.first }
         if let dict = output as? [String: Any] {
-            for key in ["video_url", "url", "video"] {
-                if let url = videoURL(from: dict[key]) { return url }
+            for key in ["video_url", "image_url", "url", "video", "image", "images"] {
+                if let url = mediaURL(from: dict[key]) { return url }
             }
         }
         return nil

@@ -139,6 +139,16 @@ final class LibraryPaneView: NSView {
         menu.addItem(ClosureMenuItem(title: "Show in Finder") {
             NSWorkspace.shared.activateFileViewerSelecting([item.videoURL])
         })
+        // A file one level deeper than its category folder belongs to a
+        // generated image set, which can be brought back as a carousel.
+        let parent = item.videoURL.deletingLastPathComponent()
+        if let category = item.category,
+           parent.lastPathComponent != category {
+            menu.addItem(ClosureMenuItem(title: "Rotate Through This Set") { [weak self] in
+                self?.controller?.rotateThroughSet(parent)
+                self?.onSourceChanged?()
+            })
+        }
         return menu
     }
 
