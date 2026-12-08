@@ -27,6 +27,14 @@ struct EachlabsRoute {
         case (.kling30Turbo, .fullHD): slug = "kling-v3-turbo-text-to-video";         usdPerSecond = 0.14
         case (.wan30, .fullHD):        slug = "alibaba-wan-3-0-text-to-video";        usdPerSecond = 0.20
         case (.flux3Video, .fullHD):   slug = "flux-3-text-to-video";                 usdPerSecond = 0.29
+        case (.veo31Fast, .fullHD):    slug = "veo3-1-text-to-video-fast";            usdPerSecond = 0.15
+        case (.veo31Fast, .uhd4K):     slug = "veo3-1-text-to-video-fast";            usdPerSecond = 0.35
+        case (.kling40, .fullHD):      slug = "kling-video-4-0-text-to-video";        usdPerSecond = 0.235
+        case (.kling40, .uhd4K):       slug = "kling-video-4-0-text-to-video";        usdPerSecond = 0.549
+        // Listed at $0.0725 under a promotion dated to 7 November; $0.29 is
+        // the standard rate the same page gives.
+        case (.flux3Max, .fullHD):     slug = "flux-3-max-text-to-video";             usdPerSecond = 0.29
+        case (.wan30Prime, .fullHD):   slug = "alibaba-wan-3-0-prime-text-to-video";  usdPerSecond = 0.28
         // No Hailuo 03 and no 1440p on eachlabs. Seedance 2.0 text to video
         // stops at 1080p there, so its 4K stays on Leonardo too.
         default: return nil
@@ -39,8 +47,8 @@ struct EachlabsRoute {
     /// match what the Leonardo path sends.
     func input(prompt: String, duration: Int) -> [String: Any] {
         switch model {
-        case .veo31:
-            // The only one that takes duration as a number.
+        case .veo31, .veo31Fast:
+            // Veo, Kling 4.0 and FLUX 3 Max take duration as a number.
             return ["prompt": prompt,
                     "resolution": resolution == .uhd4K ? "4k" : "1080p",
                     "duration": duration,
@@ -51,7 +59,18 @@ struct EachlabsRoute {
                     "resolution": "1080p",
                     "duration": String(duration),
                     "aspect_ratio": "16:9"]
-        case .wan30:
+        case .kling40:
+            return ["prompt": prompt,
+                    "resolution": resolution == .uhd4K ? "4k" : "1080p",
+                    "duration": duration,
+                    "aspect_ratio": "16:9"]
+        case .flux3Max:
+            return ["prompt": prompt,
+                    "resolution": "1080p",
+                    "duration": duration,
+                    "aspect_ratio": "16:9",
+                    "generate_audio": true]
+        case .wan30, .wan30Prime:
             return ["prompt": prompt,
                     "resolution": "1080P",
                     "duration": String(duration),

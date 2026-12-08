@@ -15,6 +15,12 @@ enum LeonardoModel: String, CaseIterable {
     case wan30       = "alibaba/wan-3.0"           // up to 30 s at 1080p
     case flux3Video  = "bfl/flux-3-video"          // up to 20 s, strong prompt adherence
     case seedance20  = "seedance-2.0"              // the 4K Seedance; expensive at 4K
+    // eachlabs only. These ids never reach Leonardo: text prompts only, no
+    // fallback, and hidden from the picker while there is no eachlabs key.
+    case veo31Fast   = "eachlabs/veo-3.1-fast"     // cheapest 1080p and 4K
+    case kling40     = "eachlabs/kling-4.0"        // newest Kling, real 4K, up to 30 s
+    case flux3Max    = "eachlabs/flux-3-max"       // FLUX flagship
+    case wan30Prime  = "eachlabs/wan-3.0-prime"    // higher-quality Wan, up to 30 s
 
     var displayName: String {
         switch self {
@@ -25,7 +31,24 @@ enum LeonardoModel: String, CaseIterable {
         case .wan30:        return "Wan 3.0"
         case .flux3Video:   return "FLUX 3 Video"
         case .seedance20:   return "Seedance 2.0"
+        case .veo31Fast:    return "Veo 3.1 Fast"
+        case .kling40:      return "Kling 4.0"
+        case .flux3Max:     return "FLUX 3 Max"
+        case .wan30Prime:   return "Wan 3.0 Prime"
         }
+    }
+
+    /// True for models that only eachlabs serves.
+    var isEachlabsOnly: Bool {
+        switch self {
+        case .veo31Fast, .kling40, .flux3Max, .wan30Prime: return true
+        default: return false
+        }
+    }
+
+    /// The models the Generate pane offers right now.
+    static var available: [LeonardoModel] {
+        allCases.filter { !$0.isEachlabsOnly || EachlabsService.shared.isConfigured }
     }
 
     /// Allowed durations in seconds, ordered as we want them to appear.
@@ -39,13 +62,17 @@ enum LeonardoModel: String, CaseIterable {
         case .wan30:        return [3, 5, 8, 10, 15, 20, 25, 30]          // docs: 2 to 30
         case .flux3Video:   return [5, 6, 8, 10, 12, 15, 20]              // docs: 5 to 20
         case .seedance20:   return [4, 5, 6, 8, 10, 12, 15]               // docs: 4 to 15
+        case .veo31Fast:    return [4, 6, 8]                              // eachlabs: 4, 6, 8
+        case .kling40:      return [3, 5, 8, 10, 15, 20, 25, 30]          // eachlabs: 3 to 30
+        case .flux3Max:     return [5, 6, 8, 10, 12, 15, 20]              // eachlabs: 5 to 20
+        case .wan30Prime:   return [3, 5, 8, 10, 15, 20, 25, 30]          // eachlabs: 2 to 30
         }
     }
 
     var defaultDuration: Int {
         switch self {
         case .veo31:        return 8
-        case .kling30Turbo: return 5
+        case .kling30Turbo, .kling40: return 5
         default:            return 8
         }
     }
@@ -64,6 +91,10 @@ enum LeonardoModel: String, CaseIterable {
         case .wan30:        return [.fullHD]
         case .flux3Video:   return [.fullHD]
         case .seedance20:   return [.fullHD, .uhd4K]    // 3840x2160 verified live (with mode RESOLUTION_2160)
+        case .veo31Fast:    return [.fullHD, .uhd4K]
+        case .kling40:      return [.fullHD, .uhd4K]
+        case .flux3Max:     return [.fullHD]
+        case .wan30Prime:   return [.fullHD]
         }
     }
 
@@ -91,8 +122,8 @@ enum LeonardoModel: String, CaseIterable {
 
     /// Whether this model supports an optional start-frame image.
     var supportsStartFrame: Bool {
-        // All six document guidances.start_frame.
-        return true
+        // Every Leonardo model documents guidances.start_frame.
+        return !isEachlabsOnly
     }
 
     /// Whether this model supports an optional end frame (transition video).
@@ -100,7 +131,7 @@ enum LeonardoModel: String, CaseIterable {
     var supportsEndFrame: Bool {
         switch self {
         case .kling30Turbo: return false   // docs list start_frame only
-        default:            return true
+        default:            return !isEachlabsOnly
         }
     }
 
@@ -117,6 +148,10 @@ enum LeonardoModel: String, CaseIterable {
         case .wan30:        base = 120
         case .flux3Video:   base = 150
         case .seedance20:   base = 150
+        case .veo31Fast:    base = 90
+        case .kling40:      base = 120
+        case .flux3Max:     base = 150
+        case .wan30Prime:   base = 150
         }
         let scale = 1.0 + Double(max(duration, 1) - 5) * 0.04
         return base * scale
@@ -147,6 +182,7 @@ enum LeonardoModel: String, CaseIterable {
         case .wan30:        return 190   // 380 credits for 2 s at 1080p
         case .flux3Video:   return 275   // 1375 credits for 5 s at 1080p
         case .seedance20:   return 476   // estimated: 4K measured at 1904, scaled by pixels
+        case .veo31Fast, .kling40, .flux3Max, .wan30Prime: return 0   // never billed through Leonardo
         }
     }
 
@@ -160,8 +196,9 @@ enum LeonardoModel: String, CaseIterable {
                           hasEndFrame: Bool) -> Double {
         // Same test `generate` uses to send a request to eachlabs, whose
         // prices are per second and published.
-        if !hasStartFrame, !hasEndFrame, EachlabsService.shared.isConfigured,
-           let route = EachlabsRoute(model: self, resolution: resolution) {
+        let goesToEachlabs = isEachlabsOnly
+            || (!hasStartFrame && !hasEndFrame && EachlabsService.shared.isConfigured)
+        if goesToEachlabs, let route = EachlabsRoute(model: self, resolution: resolution) {
             return route.usdPerSecond * Double(duration)
         }
         let perSecond: Double
@@ -321,7 +358,11 @@ final class LeonardoService {
         guard startFrame == nil, endFrame == nil,
               EachlabsService.shared.isConfigured,
               let route = EachlabsRoute(model: model, resolution: resolution) else {
-            onLeonardo()
+            guard model.isEachlabsOnly else { onLeonardo(); return }
+            let why = (startFrame != nil || endFrame != nil)
+                ? "\(model.displayName) can't start from an image. Remove the image or pick another model."
+                : "\(model.displayName) isn't available right now."
+            DispatchQueue.main.async { self.fail(why, completion) }
             return
         }
 
@@ -331,7 +372,7 @@ final class LeonardoService {
         let fallBack = { [weak self] (error: EachlabsError) in
             guard let self = self else { return }
             if self.cancelled { self.fail("Cancelled", completion); return }
-            guard error.canFallBack else { self.fail(error.message, completion); return }
+            guard error.canFallBack, !model.isEachlabsOnly else { self.fail(error.message, completion); return }
             Self.debugLog("eachlabs failed (\(error.message)), retrying on Leonardo")
             self.phase = .starting
             onLeonardo()
