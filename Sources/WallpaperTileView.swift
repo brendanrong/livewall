@@ -373,7 +373,9 @@ final class WallpaperTileView: NSView {
     }
 
     private func startPreview() {
-        guard isHovering, player == nil, window != nil, let url = previewURL else { return }
+        // A still has nothing to play; its thumbnail is the preview.
+        guard isHovering, player == nil, window != nil, let url = previewURL,
+              !WallpaperMedia.isImage(url) else { return }
 
         let queue = AVQueuePlayer()
         queue.isMuted = true

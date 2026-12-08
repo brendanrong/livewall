@@ -1,12 +1,21 @@
 import Cocoa
 import AVFoundation
 
-/// Pulls a single frame out of a video file for use as a preview thumbnail.
+/// Makes a preview thumbnail: a frame pulled out of a video file, or a
+/// scaled-down copy of a still image.
 enum VideoThumbnail {
 
     /// Async — invokes `completion` on the main thread.
     static func generate(for url: URL, size: NSSize,
                          completion: @escaping (NSImage?) -> Void) {
+        if WallpaperMedia.isImage(url) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let cg = WallpaperMedia.loadImage(at: url, maxPixel: max(size.width, size.height) * 2)
+                let img = cg.map { NSImage(cgImage: $0, size: size) }
+                DispatchQueue.main.async { completion(img) }
+            }
+            return
+        }
         let asset = AVURLAsset(url: url)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true

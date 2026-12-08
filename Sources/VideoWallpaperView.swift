@@ -2,14 +2,17 @@ import Cocoa
 import AVFoundation
 
 final class VideoWallpaperView: NSView {
+    /// Nil while a still image is showing.
     private var player: AVQueuePlayer?
-    private var playerLayer: AVPlayerLayer?
+    /// Whatever is on screen: an AVPlayerLayer for video, a plain layer
+    /// holding the picture for a still.
+    private var contentLayer: CALayer?
     private var looper: AVPlayerLooper?
 
     /// References to a fade-out that hasn't finished yet. Held so a
     /// follow-up `play()` arriving mid-fade can tear them down instead
     /// of stacking pipelines and stomping the completion handler.
-    private var fadingOutLayer: AVPlayerLayer?
+    private var fadingOutLayer: CALayer?
     private var fadingOutPlayer: AVQueuePlayer?
 
     override init(frame frameRect: NSRect) {
@@ -22,27 +25,41 @@ final class VideoWallpaperView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not implemented") }
 
-    /// Start playing `url`. If `fade` is true, the existing layer fades out
-    /// while the new one fades in (~0.6s), giving a cross-fade between
-    /// rotated videos.
+    /// Start showing `url`, a video or a still image. If `fade` is true,
+    /// the existing layer fades out while the new one fades in (~0.6s),
+    /// giving a cross-fade between rotated wallpapers.
     func play(url: URL, muted: Bool, fade: Bool = false) {
         // If a previous cross-fade hasn't completed, snap it to its end state now.
         // Without this, rapid play() calls stack pipelines, stomp each other's
         // completion handlers, and can leak AVPlayer/AVPlayerLooper instances.
         finishPendingFade()
 
-        let oldLayer = playerLayer
+        let oldLayer = contentLayer
         let oldPlayer = player
 
-        let item = AVPlayerItem(url: url)
-        let queuePlayer = AVQueuePlayer()
-        let newLooper = AVPlayerLooper(player: queuePlayer, templateItem: item)
-        queuePlayer.isMuted = muted
-        queuePlayer.actionAtItemEnd = .advance
-
-        let pl = AVPlayerLayer(player: queuePlayer)
+        let pl: CALayer
+        var queuePlayer: AVQueuePlayer?
+        var newLooper: AVPlayerLooper?
+        if WallpaperMedia.isImage(url) {
+            let scale = window?.backingScaleFactor ?? 2
+            let still = CALayer()
+            still.contents = WallpaperMedia.loadImage(
+                at: url, maxPixel: max(bounds.width, bounds.height) * scale)
+            still.contentsGravity = .resizeAspectFill
+            still.masksToBounds = true
+            pl = still
+        } else {
+            let item = AVPlayerItem(url: url)
+            let videoPlayer = AVQueuePlayer()
+            newLooper = AVPlayerLooper(player: videoPlayer, templateItem: item)
+            videoPlayer.isMuted = muted
+            videoPlayer.actionAtItemEnd = .advance
+            let videoLayer = AVPlayerLayer(player: videoPlayer)
+            videoLayer.videoGravity = .resizeAspectFill
+            pl = videoLayer
+            queuePlayer = videoPlayer
+        }
         pl.frame = bounds
-        pl.videoGravity = .resizeAspectFill
         pl.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
 
         if fade, let oldLayer = oldLayer {
@@ -51,7 +68,7 @@ final class VideoWallpaperView: NSView {
             oldLayer.removeAllAnimations()
             pl.opacity = 0
             layer?.addSublayer(pl)
-            queuePlayer.play()
+            queuePlayer?.play()
             self.fadingOutLayer = oldLayer
             self.fadingOutPlayer = oldPlayer
             CATransaction.begin()
@@ -75,11 +92,11 @@ final class VideoWallpaperView: NSView {
             oldPlayer?.pause()
             oldLayer?.removeFromSuperlayer()
             layer?.addSublayer(pl)
-            queuePlayer.play()
+            queuePlayer?.play()
         }
 
         self.player = queuePlayer
-        self.playerLayer = pl
+        self.contentLayer = pl
         self.looper = newLooper
     }
 
@@ -99,7 +116,7 @@ final class VideoWallpaperView: NSView {
     /// Macs without a lid sensor: play a short unfold on the wallpaper layer when the display wakes.
     /// Wallpaper layer only, no capture, no permission.
     func playUnfold(duration: CFTimeInterval = 0.9) {
-        guard let root = layer, let pl = playerLayer, bounds.width > 0 else { return }
+        guard let root = layer, let pl = contentLayer, bounds.width > 0 else { return }
         var perspective = CATransform3DIdentity
         perspective.m34 = -1.0 / (bounds.width * 1.6)
         root.sublayerTransform = perspective
@@ -126,8 +143,8 @@ final class VideoWallpaperView: NSView {
     func stop() {
         finishPendingFade()
         player?.pause()
-        playerLayer?.removeFromSuperlayer()
-        playerLayer = nil
+        contentLayer?.removeFromSuperlayer()
+        contentLayer = nil
         player = nil
         looper = nil
     }
