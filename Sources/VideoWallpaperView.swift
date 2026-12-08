@@ -44,7 +44,7 @@ final class VideoWallpaperView: NSView {
             let scale = window?.backingScaleFactor ?? 2
             let still = CALayer()
             still.contents = WallpaperMedia.loadImage(
-                at: url, maxPixel: max(bounds.width, bounds.height) * scale)
+                at: url, toFill: CGSize(width: bounds.width * scale, height: bounds.height * scale))
             still.contentsGravity = .resizeAspectFill
             still.masksToBounds = true
             pl = still
