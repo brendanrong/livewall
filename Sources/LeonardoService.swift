@@ -388,7 +388,10 @@ final class LeonardoService {
                 fallBack(error)
             case .success(let id):
                 self.phase = .generating
-                EachlabsService.shared.poll(id: id, isCancelled: { [weak self] in self?.cancelled ?? true }) { [weak self] polled in
+                // Rendering time grows with clip length: a 5 s clip has
+                // taken about 4 minutes, so allow a minute per second.
+                EachlabsService.shared.poll(id: id, isCancelled: { [weak self] in self?.cancelled ?? true },
+                                            timeout: max(600, TimeInterval(duration) * 60)) { [weak self] polled in
                     guard let self = self else { return }
                     switch polled {
                     case .failure(let error):

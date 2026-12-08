@@ -194,8 +194,12 @@ final class EachlabsService {
 
     /// GET /v1/prediction/{id} every 3 seconds until it settles. Completion
     /// fires on the main queue with the finished video's or image's URL.
+    /// `timeout` is how long to keep waiting before giving up; long clips
+    /// need more than the default.
     func poll(id: String,
               isCancelled: @escaping () -> Bool,
+              timeout: TimeInterval = 600,
+              startedAt: Date = Date(),
               attempt: Int = 0,
               droppedPolls: Int = 0,
               completion: @escaping (Result<URL, EachlabsError>) -> Void) {
@@ -204,9 +208,11 @@ final class EachlabsService {
             completion(.failure(EachlabsError(message: "Cancelled", canFallBack: false)))
             return
         }
-        // Past here the clip may still finish and be billed on eachlabs,
-        // so giving up must not start a second, paid one on Leonardo.
-        if attempt > 200 { // ~10 minutes; eachlabs says video can take that long
+        // Giving up: ask eachlabs to stop the clip so it isn't billed for
+        // something nobody will download. It may still finish, so this
+        // must not start a second, paid one on Leonardo.
+        if Date().timeIntervalSince(startedAt) > timeout {
+            cancel(id: id)
             completion(.failure(EachlabsError(message: "Generation timed out", canFallBack: false)))
             return
         }
@@ -222,11 +228,14 @@ final class EachlabsService {
                 guard let self = self else { return }
                 let again = { (dropped: Int) in
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                        self.poll(id: id, isCancelled: isCancelled, attempt: attempt + 1,
+                        self.poll(id: id, isCancelled: isCancelled, timeout: timeout,
+                                  startedAt: startedAt, attempt: attempt + 1,
                                   droppedPolls: dropped, completion: completion)
                     }
                 }
-                guard error == nil, let json = Self.json(data),
+                // Only a 2xx body is a real status report. An error page
+                // that happens to carry a "status" field is not.
+                guard error == nil, (200..<300).contains(http), let json = Self.json(data),
                       let status = json["status"] as? String else {
                     // One bad poll doesn't mean the clip failed. Ride out a
                     // short network blip before giving up.
@@ -293,10 +302,13 @@ final class EachlabsService {
 
     /// Whether eachlabs turned the request down because of what it asks
     /// for, or who is asking. Those are never retried on another provider.
+    /// The list is wide on purpose: a false match only means no retry.
     static func isSafetyRefusal(_ text: String) -> Bool {
         let lower = text.lowercased()
-        return ["end_user_blocked", "safety_preflight_blocked", "content filter", "content_filter",
-                "content policy", "safety checker", "moderation", "nsfw", "sensitive"]
+        return ["end_user_blocked", "safety_preflight_blocked",
+                "content filter", "content_filter", "content policy", "content_policy",
+                "policy violation", "policy_violation", "safety checker", "safety filter", "safety_filter",
+                "usage guidelines", "risk control", "moderation", "nsfw", "sensitive", "prohibited"]
             .contains { lower.contains($0) }
     }
 
