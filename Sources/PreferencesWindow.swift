@@ -1372,15 +1372,19 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             switch result {
             case .success(let files):
                 self.completeProgress()
+                // Say so when part of a set didn't make it.
+                let made = files.count < count ? "\(files.count) of \(count)" : "\(files.count)"
                 if files.count > 1 {
                     self.controller?.rotateThroughSet(files[0].deletingLastPathComponent())
                     let mins = max(1, Int(Preferences.shared.rotationInterval / 60))
                     let every = mins == 1 ? "minute" : "\(mins) minutes"
                     self.generateStatusLabel.stringValue =
-                        "Saved \(files.count) images to your Library. They rotate every \(every). Change that in Playback."
+                        "Saved \(made) images to your Library. They rotate every \(every). Change that in Playback."
                 } else {
                     self.controller?.setVideoFile(files[0])
-                    self.generateStatusLabel.stringValue = "Saved to your Library and set as wallpaper."
+                    self.generateStatusLabel.stringValue = files.count < count
+                        ? "Saved \(made) images to your Library and set it as wallpaper. The rest failed."
+                        : "Saved to your Library and set as wallpaper."
                 }
                 self.loadValues()
                 self.libraryPane.reload()
