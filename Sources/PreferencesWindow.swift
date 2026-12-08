@@ -946,7 +946,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
         generateModelPopup = NSPopUpButton()
         generateModelPopup.translatesAutoresizingMaskIntoConstraints = false
         generateModelPopup.controlSize = .large
-        for model in LeonardoModel.allCases {
+        for model in LeonardoModel.available {
             generateModelPopup.addItem(withTitle: model.displayName)
             generateModelPopup.lastItem?.representedObject = model.rawValue
         }
@@ -1155,14 +1155,14 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     private var currentSelectedModel: LeonardoModel {
         let raw = (generateModelPopup?.selectedItem?.representedObject as? String)
             ?? Preferences.shared.generateModel
-        return LeonardoModel(rawValue: raw) ?? .hailuo03
+        return LeonardoModel.available.first { $0.rawValue == raw } ?? .hailuo03
     }
 
     /// Apply saved selections to the three popups, also rebuilding
     /// resolution + duration lists so they match the model.
     private func loadGenerateSelections() {
-        let savedModel = LeonardoModel(rawValue: Preferences.shared.generateModel) ?? .hailuo03
-        if let idx = LeonardoModel.allCases.firstIndex(of: savedModel) {
+        let savedModel = LeonardoModel.available.first { $0.rawValue == Preferences.shared.generateModel } ?? .hailuo03
+        if let idx = LeonardoModel.available.firstIndex(of: savedModel) {
             generateModelPopup.selectItem(at: idx)
         }
         rebuildResolutionPopup(for: savedModel)
