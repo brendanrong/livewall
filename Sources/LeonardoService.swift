@@ -158,6 +158,12 @@ enum LeonardoModel: String, CaseIterable {
                           duration: Int,
                           hasStartFrame: Bool,
                           hasEndFrame: Bool) -> Double {
+        // Same test `generate` uses to send a request to eachlabs, whose
+        // prices are per second and published.
+        if !hasStartFrame, !hasEndFrame, EachlabsService.shared.isConfigured,
+           let route = EachlabsRoute(model: self, resolution: resolution) {
+            return route.usdPerSecond * Double(duration)
+        }
         let perSecond: Double
         if let measured = measuredCreditsPerSecond(at: resolution) {
             perSecond = measured
@@ -221,12 +227,15 @@ struct LeonardoImageRef: Equatable {
 
 // MARK: - Service
 
-/// Talks to Leonardo.AI's v2 video-generation endpoint. The pipeline is
-/// single-step (text or image to video) for all six supported models. Each
-/// generation:
+/// Runs a generation from prompt to a saved .mp4. Text-only requests go to
+/// eachlabs when it offers the model (see `EachlabsRoute`), and fall back
+/// to Leonardo if that fails. Requests with a start or end frame, Hailuo 03
+/// and anything eachlabs can't do go straight to Leonardo's v2 endpoint:
 ///   1. POST /v2/generations with model + parameters
 ///   2. Poll /v1/generations/{id} until COMPLETE
 ///   3. Download the .mp4 to ~/Movies/LiveWall/Generated/
+/// The class and its model types keep the Leonardo name because the
+/// Generate pane is written against them.
 final class LeonardoService {
 
     static let shared = LeonardoService()
@@ -298,6 +307,68 @@ final class LeonardoService {
         try? FileManager.default.createDirectory(
             at: outputFolder, withIntermediateDirectories: true)
 
+        let onLeonardo = { [weak self] in
+            self?.generateOnLeonardo(prompt: prompt, model: model,
+                                     resolution: resolution, duration: duration,
+                                     startFrame: startFrame, endFrame: endFrame,
+                                     completion: completion)
+        }
+
+        // Text-only requests go to eachlabs when it has the model at this
+        // size: same models, roughly half the price. Frames stay on
+        // Leonardo because eachlabs only takes image URLs and has nowhere
+        // to upload one.
+        guard startFrame == nil, endFrame == nil,
+              EachlabsService.shared.isConfigured,
+              let route = EachlabsRoute(model: model, resolution: resolution) else {
+            onLeonardo()
+            return
+        }
+
+        // If eachlabs can't make the clip, the same request runs on
+        // Leonardo instead. Not after a cancel or a safety refusal, and not
+        // when the eachlabs clip may still finish and be billed.
+        let fallBack = { [weak self] (error: EachlabsError) in
+            guard let self = self else { return }
+            if self.cancelled { self.fail("Cancelled", completion); return }
+            guard error.canFallBack else { self.fail(error.message, completion); return }
+            Self.debugLog("eachlabs failed (\(error.message)), retrying on Leonardo")
+            self.phase = .starting
+            onLeonardo()
+        }
+
+        EachlabsService.shared.start(route: route, prompt: prompt, duration: duration) { [weak self] started in
+            guard let self = self else { return }
+            if self.cancelled { self.fail("Cancelled", completion); return }
+            switch started {
+            case .failure(let error):
+                fallBack(error)
+            case .success(let id):
+                self.phase = .generating
+                EachlabsService.shared.poll(id: id, isCancelled: { [weak self] in self?.cancelled ?? true }) { [weak self] polled in
+                    guard let self = self else { return }
+                    switch polled {
+                    case .failure(let error):
+                        fallBack(error)
+                    case .success(let videoURL):
+                        if self.cancelled { self.fail("Cancelled", completion); return }
+                        self.phase = .downloading
+                        self.downloadVideo(remote: videoURL, prompt: prompt,
+                                           completion: completion)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The Leonardo pipeline: start, poll, download.
+    private func generateOnLeonardo(prompt: String,
+                                    model: LeonardoModel,
+                                    resolution: LeonardoResolution,
+                                    duration: Int,
+                                    startFrame: LeonardoImageRef?,
+                                    endFrame: LeonardoImageRef?,
+                                    completion: @escaping (Result<URL, Error>) -> Void) {
         startGeneration(prompt: prompt, model: model,
                         resolution: resolution, duration: duration,
                         startFrame: startFrame, endFrame: endFrame) { [weak self] result in
