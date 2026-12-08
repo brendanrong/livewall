@@ -1,13 +1,13 @@
 import Foundation
 
-/// One video on disk that LiveWall can use as a wallpaper. Today this is
-/// always a local file — produced by the Generate pane, dropped into the
-/// folder by the user, or scanned from somewhere else on the system.
+/// One video or still image on disk that LiveWall can use as a wallpaper.
+/// Always a local file: produced by the Generate pane, dropped into the
+/// folder by the user, or downloaded from Featured.
 struct LibraryItem: Equatable {
     let id: String          // unique stable id (the file path)
     let title: String       // pretty filename
-    let category: String?   // parent folder (e.g. "Generated")
-    let videoURL: URL       // file:// URL on disk
+    let category: String?   // top-level folder it sits under (e.g. "Generated")
+    let videoURL: URL       // file:// URL on disk; a video or a still image
 }
 
 /// Scans the user's `~/Movies/LiveWall/Library/` folder for usable wallpapers
@@ -68,7 +68,7 @@ final class LibraryService {
     // MARK: - Private
 
     private func scanFolder(_ folder: URL) -> [LibraryItem] {
-        let exts: Set<String> = ["mp4", "mov", "m4v"]
+        let exts = WallpaperMedia.allExtensions
         var collected: [LibraryItem] = []
 
         let resourceKeys: [URLResourceKey] = [.isDirectoryKey, .creationDateKey]
@@ -84,13 +84,12 @@ final class LibraryService {
             if isDir { continue }
             guard exts.contains(url.pathExtension.lowercased()) else { continue }
 
-            let categoryFolder = url.deletingLastPathComponent()
-            let category: String?
-            if categoryFolder == folder {
-                category = nil
-            } else {
-                category = categoryFolder.lastPathComponent
-            }
+            // The category is the top-level folder, however deep the file
+            // sits, so an image set in Generated/<set>/ still counts as
+            // Generated.
+            let below = url.standardizedFileURL.pathComponents
+                .dropFirst(folder.standardizedFileURL.pathComponents.count)
+            let category: String? = below.count > 1 ? below.first : nil
 
             // Strip a trailing "-1762345678" timestamp suffix (added by
             // LeonardoService for filename uniqueness) before prettifying.

@@ -1,7 +1,7 @@
 import Cocoa
 
-/// Library tab: every video in ~/Movies/LiveWall/Library/ as a tile.
-/// Click a tile to use it; hover to preview it.
+/// Library tab: every video and still image in ~/Movies/LiveWall/Library/
+/// as a tile. Click a tile to use it; hover a video to preview it.
 final class LibraryPaneView: NSView {
 
     private weak var controller: WallpaperController?
@@ -127,7 +127,7 @@ final class LibraryPaneView: NSView {
 
         gallery.setTiles(tiles, emptyMessage:
             "Nothing here yet. Generate a wallpaper from the Generate tab, " +
-            "or drop your own .mp4 / .mov files into ~/Movies/LiveWall/Library/.")
+            "or drop your own videos and images into ~/Movies/LiveWall/Library/.")
         applyActive()
     }
 

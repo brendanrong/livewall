@@ -93,7 +93,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         addItem(to: menu, title: "Open Settings", action: #selector(openLiveWallWindow), keyEquivalent: ",")
         menu.addItem(.separator())
 
-        addItem(to: menu, title: "Choose Video File…", action: #selector(chooseVideoFile))
+        addItem(to: menu, title: "Choose Video or Image…", action: #selector(chooseVideoFile))
         addItem(to: menu, title: "Choose Video Folder…", action: #selector(chooseVideoFolder))
         addItem(to: menu, title: "Rotate Through Library", action: #selector(rotateThroughLibrary))
         addItem(to: menu, title: "Set Web URL…", action: #selector(setWebURLAction))
@@ -162,11 +162,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func chooseVideoFile() {
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
-        panel.title = "Choose a video file"
+        panel.title = "Choose a video or image"
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [UTType.movie, UTType.video, UTType.quickTimeMovie, UTType.mpeg4Movie]
+        panel.allowedContentTypes = [UTType.movie, UTType.video, UTType.quickTimeMovie, UTType.mpeg4Movie,
+                                     UTType.jpeg, UTType.png, UTType.heic, UTType.webP]
         if panel.runModal() == .OK, let url = panel.url {
             controller?.setVideoFile(url)
         }

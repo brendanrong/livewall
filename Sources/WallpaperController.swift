@@ -93,8 +93,8 @@ final class WallpaperController {
         let found = loadVideosFromFolder(url)
         if found.isEmpty {
             let alert = NSAlert()
-            alert.messageText = "No videos found in this folder"
-            alert.informativeText = "LiveWall plays .mp4, .mov, and .m4v files. Pick a folder that contains at least one of those."
+            alert.messageText = "Nothing to show in this folder"
+            alert.informativeText = "LiveWall shows .mp4, .mov and .m4v videos, and .jpg, .png, .heic and .webp images. Pick a folder that contains at least one of those."
             alert.alertStyle = .warning
             alert.addButton(withTitle: "OK")
             alert.runModal()
@@ -297,12 +297,12 @@ final class WallpaperController {
         }
     }
 
-    /// Pure: returns the list of playable video files in `url`. Caller decides
+    /// Pure: returns the videos and still images in `url`. Caller decides
     /// whether to assign to `videoFiles` and what to do on empty.
     /// Recursive, so the Library folder (which keeps Generated/ and Featured/
     /// as subfolders) rotates as one playlist.
     private func loadVideosFromFolder(_ url: URL) -> [URL] {
-        let exts: Set<String> = ["mp4", "mov", "m4v"]
+        let exts = WallpaperMedia.allExtensions
         guard let enumerator = FileManager.default.enumerator(
             at: url,
             includingPropertiesForKeys: [.isDirectoryKey],

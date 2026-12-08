@@ -472,7 +472,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
             selectedRow.topAnchor.constraint(equalTo: dropContainer.topAnchor),
             selectedRow.bottomAnchor.constraint(equalTo: dropContainer.bottomAnchor),
         ])
-        dropContainer.toolTip = "Drag a video file or folder here"
+        dropContainer.toolTip = "Drag a video, image or folder here"
 
         let sourceCard = makeCard([typeRow, dropContainer])
         let sourceSection = makeSection(symbol: "film.stack",
@@ -1862,7 +1862,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
     @objc private func perScreenChooseFile(_ sender: NSMenuItem) {
         let id = UInt32(sender.tag)
         let panel = NSOpenPanel()
-        panel.title = "Choose a video file for this display"
+        panel.title = "Choose a video or image for this display"
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
@@ -2072,7 +2072,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate {
 
     private func chooseFile() {
         let panel = NSOpenPanel()
-        panel.title = "Choose a video file"
+        panel.title = "Choose a video or image"
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = false
