@@ -102,7 +102,7 @@ LiveWall/
 I don't run any tracking, telemetry, or analytics myself. The only network calls LiveWall makes are:
 
 - The WebKit web wallpaper feature, which only loads URLs you give it.
-- The Generate tab, which calls a hosted video-generation API. The request includes your prompt, any image you attach, and the chosen model / duration / resolution. As with any HTTP request, the provider's server logs your IP address. Generations bill to my own API account — I can see usage from my dashboard but don't track or share who's using the app.
+- The Generate tab, which calls a hosted video-generation API. The request includes your prompt, any image you attach, and the chosen model / duration / resolution. It also includes a random ID made once per install, which the provider requires so it can tell one user's requests from another's. The ID isn't derived from you or your Mac. As with any HTTP request, the provider's server logs your IP address. Generations bill to my own API account — I can see usage from my dashboard but don't track or share who's using the app.
 - Check for Updates in the About pane, which hits `api.github.com` to ask whether a newer LiveWall release exists.
 
 Your file picks and preferences live in `~/Library/Preferences/com.brendan.livewall.plist`. Generated and locally-dropped wallpapers live in `~/Movies/LiveWall/Library/`.
